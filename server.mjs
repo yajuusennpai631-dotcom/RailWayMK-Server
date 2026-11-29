@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { randomBytes, createHmac, timingSafeEqual, createCipheriv, createDecipheriv } from "node:crypto";
+import { randomBytes, createHash, createHmac, timingSafeEqual, createCipheriv, createDecipheriv } from "node:crypto";
 import { extname, join, normalize, sep } from "node:path";
 
 const root = join(process.cwd(), "dist");
@@ -334,14 +334,14 @@ async function githubAccessToken(userId) {
 async function handleGitHubCallback(url, request, response) {
   const cookies = parseCookies(request.headers.cookie);
   const state = url.searchParams.get("state") || "";
-  if (!state || !cookies.railwaymk_github_state || !safeEqual(state, cookies.railwaymk_github_state)) {
-    response.writeHead(400, { "Set-Cookie": `railwaymk_github_state=; ${cookieOptions(0)}` }).end("Invalid GitHub OAuth state");
+  if (!state || !cookies.railwaymk_github_state || !safeEqual(state, cookies.railwaymk_github_state) || !cookies.railwaymk_github_verifier) {
+    response.writeHead(400, { "Set-Cookie": [`railwaymk_github_state=; ${cookieOptions(0)}`, `railwaymk_github_verifier=; ${cookieOptions(0)}`] }).end("Invalid GitHub OAuth state");
     return;
   }
   const user = githubAuthorizedUser(request);
   const code = url.searchParams.get("code") || "";
   if (!user || !code) {
-    response.writeHead(302, { Location: "/?github=failed", "Set-Cookie": `railwaymk_github_state=; ${cookieOptions(0)}` }).end();
+    response.writeHead(302, { Location: "/?github=failed", "Set-Cookie": [`railwaymk_github_state=; ${cookieOptions(0)}`, `railwaymk_github_verifier=; ${cookieOptions(0)}`] }).end();
     return;
   }
   const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
@@ -352,6 +352,7 @@ async function handleGitHubCallback(url, request, response) {
       client_secret: required("GITHUB_APP_CLIENT_SECRET"),
       code,
       redirect_uri: required("GITHUB_REDIRECT_URI"),
+      code_verifier: cookies.railwaymk_github_verifier,
     }),
   });
   const tokenData = await tokenResponse.json();
@@ -375,7 +376,7 @@ async function handleGitHubCallback(url, request, response) {
   response.writeHead(302, {
     Location: "/?github=connected",
     "Cache-Control": "no-store",
-    "Set-Cookie": `railwaymk_github_state=; ${cookieOptions(0)}`,
+    "Set-Cookie": [`railwaymk_github_state=; ${cookieOptions(0)}`, `railwaymk_github_verifier=; ${cookieOptions(0)}`],
   }).end();
 }
 
@@ -914,16 +915,21 @@ async function handle(request, response) {
     const user = githubAuthorizedUser(request);
     if (!user) { response.writeHead(302, { Location: "/login" }).end(); return; }
     const state = randomBytes(24).toString("base64url");
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
     const authorize = new URL("https://github.com/login/oauth/authorize");
     authorize.search = new URLSearchParams({
       client_id: required("GITHUB_APP_CLIENT_ID"),
       redirect_uri: required("GITHUB_REDIRECT_URI"),
       state,
+      scope: "offline_access",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
     }).toString();
     response.writeHead(302, {
       Location: authorize.toString(),
       "Cache-Control": "no-store",
-      "Set-Cookie": `railwaymk_github_state=${state}; ${cookieOptions(600)}`,
+      "Set-Cookie": [`railwaymk_github_state=${state}; ${cookieOptions(600)}`, `railwaymk_github_verifier=${verifier}; ${cookieOptions(600)}`],
     }).end();
     return;
   }
