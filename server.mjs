@@ -848,10 +848,11 @@ async function handle(request, response) {
       sendJson(response, 200, { alerts: store.alerts.filter(item => !item.deliveredAt).slice(0, 50) });
       return;
     }
-    const match = url.pathname.match(/^\\/api\\/internal\\/resource-alerts\\/([a-f0-9]{32})\\/ack$/);
-    if (request.method === "POST" && match) {
+    const pathParts = url.pathname.split("/");
+    const alertId = pathParts.length === 6 && pathParts[5] === "ack" && /^[a-f0-9]{32}$/.test(pathParts[4]) ? pathParts[4] : null;
+    if (request.method === "POST" && alertId) {
       const store = readPlatformStore();
-      const alert = store.alerts.find(item => item.id === match[1]);
+      const alert = store.alerts.find(item => item.id === alertId);
       if (!alert) { sendJson(response, 404, { error: "Alert not found" }); return; }
       alert.deliveredAt = new Date().toISOString();
       writePlatformStore(store);
