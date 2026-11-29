@@ -56,7 +56,7 @@ The allowlist and service ownership registry are stored under `DATA_DIR` on the 
 - Discord OAuth2 allowlist login and owner-scoped service access.
 - Service creation, listing, rename and owner-only deletion.
 - Railway-generated and custom domain management, including DNS verification details.
-- GitHub App user authorization, encrypted token storage, repository listing, and per-user repository access checks. Railway source connection still requires the Railway-linked GitHub identity to have access to the repository; user OAuth does not bypass Railway permissions.
+- GitHub App user authorization, encrypted token storage, repository listing, folder browsing, and text-file preview (up to 1 MB) through the authenticated user's repository permissions. Railway source connection still requires the Railway-linked GitHub identity to have access to the repository; user OAuth does not bypass Railway permissions.
 - Manual deploy, redeploy, restart and stop actions.
 - Browser-based ZIP upload deployment through Railway CLI. ZIP files are limited to 20 MB, 1,000 entries and 100 MB extracted size; unsafe paths, symlinks and encrypted entries are rejected.
 - Deployment history and latest build/runtime logs.
