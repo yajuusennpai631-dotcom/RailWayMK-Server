@@ -189,7 +189,8 @@ export default function App() {
                 <Metric icon={Activity} label="メモリ使用量" value={activeService.memory === null ? "—" : `${activeService.memory} MB`} sub="上限目標 256 MB" />
                 <Metric icon={HardDrive} label="作成日時" value={activeService.updated} sub="Railwayサービス" />
               </div>
-              <div className="notice-box"><ShieldCheck size={17} /><span>このサービスは共有プロジェクト内であなたのDiscord IDに紐付いています。リソース監視・起動停止・ログ取得は次段階で接続します。</span></div>\n              <div className="button-row"><button className="secondary-button" onClick={() => void deleteService(activeService)}>サービスを削除</button></div>
+              <div className="notice-box"><ShieldCheck size={17} /><span>このサービスは共有プロジェクト内であなたのDiscord IDに紐付いています。操作は所有者確認を通じて実行されます。</span></div>
+              <div className="button-row"><button className="secondary-button" onClick={() => void deleteService(activeService)}>サービスを削除</button></div>
               <button className="text-button" onClick={() => setSelected(null)}>← サービス一覧に戻る</button>
               <ServiceTools service={activeService} notify={notify} onChanged={() => void loadServices()} />
             </section>
