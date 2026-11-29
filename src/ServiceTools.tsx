@@ -169,6 +169,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       return;
     }
     setUploading(true);
+    setUploadTracking(null);
     try {
       const before = await api(base + "/deployments").catch(() => ({ deployments: [] }));
       const baselineDeploymentId = before.deployments?.[0]?.id || null;
