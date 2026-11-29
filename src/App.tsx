@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import ServiceTools from "./ServiceTools";
+import AdminPanel from "./AdminPanel";
 import {
   Activity, ArrowUpRight, Bot, Cpu, Globe2, HardDrive, LayoutDashboard,
-  Menu, Plus, Search, Server, Settings, ShieldCheck, TerminalSquare, UploadCloud, X,
+  Menu, Plus, Search, Server, Settings, ShieldCheck, TerminalSquare, UploadCloud, X, Users,
 } from "lucide-react";
 
-type Page = "overview" | "projects" | "create" | "logs" | "settings";
+type Page = "overview" | "projects" | "create" | "logs" | "settings" | "admin";
 type ServiceStatus = "Online" | "Stopped" | "Warning" | "Unknown" | "Not deployed";
 type Service = {
   id: string;
@@ -26,6 +28,7 @@ const navigation: { id: Page; label: string; icon: typeof LayoutDashboard }[] = 
   { id: "create", label: "新規作成", icon: Plus },
   { id: "logs", label: "ログ", icon: TerminalSquare },
   { id: "settings", label: "設定", icon: Settings },
+  { id: "admin", label: "運営者管理", icon: Users },
 ];
 
 function Status({ status }: { status: ServiceStatus }) {
@@ -79,7 +82,7 @@ export default function App() {
   const activeService = services.find((service) => service.id === selected);
   const online = services.filter((service) => service.status === "Online").length;
   const pageTitle = activeService?.name ?? ({
-    overview: "概要", projects: "サービス", create: "新規作成", logs: "ログ", settings: "設定",
+    overview: "概要", projects: "サービス", create: "新規作成", logs: "ログ", settings: "設定", admin: "運営者管理",
   } satisfies Record<Page, string>)[page];
 
   function go(next: Page) {
@@ -188,6 +191,7 @@ export default function App() {
               </div>
               <div className="notice-box"><ShieldCheck size={17} /><span>このサービスは共有プロジェクト内であなたのDiscord IDに紐付いています。リソース監視・起動停止・ログ取得は次段階で接続します。</span></div>\n              <div className="button-row"><button className="secondary-button" onClick={() => void deleteService(activeService)}>サービスを削除</button></div>
               <button className="text-button" onClick={() => setSelected(null)}>← サービス一覧に戻る</button>
+              <ServiceTools service={activeService} notify={notify} onChanged={() => void loadServices()} />
             </section>
           ) : page === "overview" ? (
             <>
@@ -231,6 +235,8 @@ export default function App() {
             </section>
           ) : page === "logs" ? (
             <section className="panel logs-panel"><div className="panel-title"><div><h2>イベントログ</h2><p>操作履歴・デプロイログ</p></div></div><div className="log-empty">ログ取得機能は次の実装段階で接続します。</div></section>
+          ) : page === "admin" ? (
+            <AdminPanel notify={notify} />
           ) : (
             <div className="settings-layout">
               <section className="panel"><div className="panel-title"><div><h2>リソース制限方針</h2><p>サービスごとの標準上限</p></div><ShieldCheck size={19} /></div>
