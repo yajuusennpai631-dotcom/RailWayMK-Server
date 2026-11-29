@@ -291,7 +291,7 @@ function readGitHubConnections() {
 
 function writeGitHubConnections(value) {
   const temporary = `${githubConnectionsFile}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(temporary, JSON.stringify(value) + "\\n", { mode: 0o600 });
+  writeFileSync(temporary, JSON.stringify(value) + "\n", { mode: 0o600 });
   renameSync(temporary, githubConnectionsFile);
 }
 
