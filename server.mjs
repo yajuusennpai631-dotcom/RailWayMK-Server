@@ -852,6 +852,46 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
     return;
   }
 
+  if (request.method === "GET" && suffix === "health-check") {
+    const deployments = await latestDeployments(serviceId, 1);
+    const targetUrl = deployments[0]?.url;
+    if (!targetUrl) {
+      sendJson(response, 409, { error: "確認できる公開URLがありません。先にデプロイしてください。" });
+      return;
+    }
+    let healthUrl;
+    try {
+      healthUrl = new URL(targetUrl);
+    } catch {
+      sendJson(response, 502, { error: "Railwayから有効な公開URLを取得できませんでした。" });
+      return;
+    }
+    if (healthUrl.protocol !== "https:" || !healthUrl.hostname.endsWith(".up.railway.app") || healthUrl.username || healthUrl.password) {
+      sendJson(response, 502, { error: "安全性を確認できない公開URLのため、接続確認を中止しました。" });
+      return;
+    }
+    const startedAt = Date.now();
+    try {
+      const result = await fetch(healthUrl, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5000) });
+      if (result.body) await result.body.cancel().catch(() => {});
+      sendJson(response, 200, {
+        ok: result.status >= 200 && result.status < 300,
+        statusCode: result.status,
+        latencyMs: Date.now() - startedAt,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch {
+      sendJson(response, 200, {
+        ok: false,
+        statusCode: null,
+        latencyMs: Date.now() - startedAt,
+        checkedAt: new Date().toISOString(),
+        error: "接続できませんでした。サービスの起動状態とログを確認してください。",
+      });
+    }
+    return;
+  }
+
   if (request.method === "GET" && suffix === "metrics") {
     sendJson(response, 200, { metrics: await serviceMetrics(serviceId), limits: { memoryMB: 256, cpuCores: 0.25 } });
     return;
@@ -1276,7 +1316,7 @@ async function handle(request, response) {
     return;
   }
 
-  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|domains|source|deploy|restart|stop|redeploy|rollback|cancel|settings|upload)$/);
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|health-check|logs|variables|domains|source|deploy|restart|stop|redeploy|rollback|cancel|settings|upload)$/);
   if (ownedApiMatch) {
     const user = readSession(request);
     if (!user || !readAccessList().includes(user.id)) {
