@@ -1029,6 +1029,51 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
     return;
   }
 
+  if (request.method === "POST" && suffix === "rollback") {
+    const body = await readJson(request);
+    const deploymentId = typeof body.deploymentId === "string" ? body.deploymentId : "";
+    if (!/^[0-9a-f-]{36}$/i.test(deploymentId)) {
+      sendJson(response, 400, { error: "デプロイIDが不正です。" });
+      return;
+    }
+    const deployments = await latestDeployments(serviceId, 20);
+    const target = deployments.find(item => item.id === deploymentId);
+    if (!target || target.canRollback !== true) {
+      sendJson(response, 409, { error: "このデプロイはロールバックできません。保存期間外、または復元対象外の可能性があります。" });
+      return;
+    }
+    const result = await railwayGraphql(
+      "mutation rollback($id: String!) { deploymentRollback(id: $id) }",
+      { id: deploymentId },
+    );
+    if (result.deploymentRollback !== true) {
+      sendJson(response, 502, { error: "Railwayがロールバック要求を受け付けませんでした。" });
+      return;
+    }
+    auditAction(user.id, serviceId, "deployment.rollback", { targetDeploymentId: deploymentId });
+    sendJson(response, 202, { accepted: true, targetDeploymentId: deploymentId });
+    return;
+  }
+
+  if (request.method === "POST" && suffix === "cancel") {
+    const body = await readJson(request);
+    const deploymentId = typeof body.deploymentId === "string" ? body.deploymentId : "";
+    if (!/^[0-9a-f-]{36}$/i.test(deploymentId)) {
+      sendJson(response, 400, { error: "デプロイIDが不正です。" });
+      return;
+    }
+    const deployments = await latestDeployments(serviceId, 20);
+    const target = deployments.find(item => item.id === deploymentId);
+    if (!target || !["BUILDING", "DEPLOYING", "INITIALIZING", "QUEUED", "WAITING", "NEEDS_APPROVAL"].includes(target.status)) {
+      sendJson(response, 409, { error: "このデプロイはキャンセルできません。" });
+      return;
+    }
+    await railwayGraphql("mutation cancel($id: String!) { deploymentCancel(id: $id) }", { id: deploymentId });
+    auditAction(user.id, serviceId, "deployment.cancel", { targetDeploymentId: deploymentId });
+    sendJson(response, 202, { accepted: true, deploymentId });
+    return;
+  }
+
   if (request.method === "POST" && suffix === "redeploy") {
     const deployments = await latestDeployments(serviceId, 1);
     if (!deployments[0]) {
@@ -1231,7 +1276,7 @@ async function handle(request, response) {
     return;
   }
 
-  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|domains|source|deploy|restart|stop|redeploy|settings|upload)$/);
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|domains|source|deploy|restart|stop|redeploy|rollback|cancel|settings|upload)$/);
   if (ownedApiMatch) {
     const user = readSession(request);
     if (!user || !readAccessList().includes(user.id)) {

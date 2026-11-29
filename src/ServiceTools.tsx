@@ -158,6 +158,30 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     }
   }
 
+  async function deploymentAction(actionName: "rollback" | "cancel", deployment: Deployment) {
+    if (busy) return;
+    const message = actionName === "rollback"
+      ? "このデプロイの状態にロールバックを要求しますか？現在のデプロイは置き換えられます。"
+      : "このデプロイ処理をキャンセルしますか？";
+    if (!window.confirm(message)) return;
+    setBusy(true);
+    try {
+      await api(base + "/" + actionName, {
+        method: "POST",
+        body: JSON.stringify({ deploymentId: deployment.id }),
+      });
+      notify(actionName === "rollback"
+        ? "ロールバック要求を受け付けました。完了するまでデプロイ履歴を確認してください。"
+        : "キャンセル要求を受け付けました。");
+      await loadDeployments().catch(() => undefined);
+      onChanged();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "デプロイ操作に失敗しました。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function uploadZip() {
     if (!zipFile || uploading || busy) return;
     if (!zipFile.name.toLowerCase().endsWith(".zip")) {
@@ -321,7 +345,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         <p className="tools-note">ZIP内のパストラバーサル・リンク・過大な展開サイズを検査します。ソースコード内にAPIキーやパスワードを含めないでください。</p><p className="tools-note">共有Railwayプロジェクト内で実行されます。Private Networkingによるサービス間の完全な分離は保証されないため、信頼できるコードのみをアップロードしてください。</p>
       </section>
       <h4>デプロイ履歴</h4>
-      <div className="tools-list">{deployments.map(item => <div className="tools-list-row" key={item.id}><div><strong>{item.status}</strong><small>{new Date(item.createdAt).toLocaleString("ja-JP")} · {item.meta?.branch || "branch unknown"}</small>{item.meta?.commitMessage && <small>{item.meta.commitMessage}</small>}</div><code>{item.id.slice(0, 8)}</code></div>)}{deployments.length === 0 && <p className="tools-muted">デプロイ履歴はありません。</p>}</div>
+      <div className="tools-list">{deployments.map(item => <div className="tools-list-row" key={item.id}><div><strong>{item.status}</strong><small>{new Date(item.createdAt).toLocaleString("ja-JP")} · {item.meta?.branch || "branch unknown"}</small>{item.meta?.commitMessage && <small>{item.meta.commitMessage}</small>}</div><div className="tools-actions">{item.canRollback && <button type="button" className="secondary-button" disabled={busy} onClick={() => void deploymentAction("rollback", item)}>ロールバック</button>}{["BUILDING", "DEPLOYING", "INITIALIZING", "QUEUED", "WAITING", "NEEDS_APPROVAL"].includes(item.status) && <button type="button" className="secondary-button" disabled={busy} onClick={() => void deploymentAction("cancel", item)}>キャンセル</button>}<code>{item.id.slice(0, 8)}</code></div></div>)}{deployments.length === 0 && <p className="tools-muted">デプロイ履歴はありません。</p>}</div>
     </div>}
     {tab === "github" && <div className="tools-content">
       <div className="tools-heading"><div><h3>GitHub連携</h3><p>GitHub Appでアカウントを認証し、アクセス可能なリポジトリを選択します。</p></div><GitBranch size={19} /></div>
