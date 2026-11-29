@@ -692,6 +692,19 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
       sendJson(response, 400, { error: "GitHubリポジトリまたはブランチ名が不正です。" });
       return;
     }
+    const githubConnection = readGitHubConnections()[user.id];
+    if (!githubConnection) {
+      sendJson(response, 409, { error: "GitHubアカウントを先に接続してください。" });
+      return;
+    }
+    const githubToken = decryptGitHubToken(githubConnection.token);
+    const accessCheck = await fetch(`https://api.github.com/repos/${repo}`, {
+      headers: { Authorization: `Bearer ${githubToken}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "RailWayMK-Server" },
+    });
+    if (!accessCheck.ok) {
+      sendJson(response, 403, { error: "このGitHubアカウントから対象リポジトリにアクセスできません。" });
+      return;
+    }
     await railwayGraphql(
       "mutation serviceConnect($id: String!, $input: ServiceConnectInput!) { serviceConnect(id: $id, input: $input) { id } }",
       { id: serviceId, input: { repo, branch } },
