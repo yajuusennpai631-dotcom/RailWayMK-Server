@@ -400,6 +400,58 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
     return;
   }
 
+  if (request.method === "GET" && suffix === "domains") {
+    const data = await railwayGraphql(
+      "query domains($projectId: String!, $environmentId: String!, $serviceId: String!) { domains(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId) { serviceDomains { id domain targetPort } customDomains { id domain status { certificateStatus dnsRecords { hostlabel requiredValue currentValue status } } } } }",
+      { projectId, environmentId, serviceId },
+    );
+    sendJson(response, 200, data.domains || { serviceDomains: [], customDomains: [] });
+    return;
+  }
+
+  if (request.method === "POST" && suffix === "domains") {
+    const body = JSON.parse(await readBody(request));
+    const domain = typeof body.domain === "string" ? body.domain.trim().toLowerCase() : "";
+    if (!domain) {
+      const data = await railwayGraphql(
+        "mutation createDomain($input: ServiceDomainCreateInput!) { serviceDomainCreate(input: $input) { id domain } }",
+        { input: { serviceId, environmentId } },
+      );
+      auditAction(user.id, serviceId, "domain.create", { domain: data.serviceDomainCreate.domain });
+      sendJson(response, 201, { kind: "service", domain: data.serviceDomainCreate });
+      return;
+    }
+    if (domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domain)) {
+      sendJson(response, 400, { error: "有効なドメイン名を入力してください。" });
+      return;
+    }
+    const data = await railwayGraphql(
+      "mutation createCustomDomain($input: CustomDomainCreateInput!) { customDomainCreate(input: $input) { id domain status { verificationToken dnsRecords { hostlabel requiredValue status } } } }",
+      { input: { projectId, environmentId, serviceId, domain } },
+    );
+    auditAction(user.id, serviceId, "domain.create.custom", { domain });
+    sendJson(response, 201, { kind: "custom", domain: data.customDomainCreate });
+    return;
+  }
+
+  if (request.method === "DELETE" && suffix === "domains") {
+    const body = JSON.parse(await readBody(request));
+    const id = typeof body.id === "string" ? body.id : "";
+    const kind = body.kind;
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !["service", "custom"].includes(kind)) {
+      sendJson(response, 400, { error: "ドメインIDまたは種別が不正です。" });
+      return;
+    }
+    if (kind === "service") {
+      await railwayGraphql("mutation deleteDomain($id: String!) { serviceDomainDelete(id: $id) }", { id });
+    } else {
+      await railwayGraphql("mutation deleteCustomDomain($id: String!) { customDomainDelete(id: $id) }", { id });
+    }
+    auditAction(user.id, serviceId, "domain.delete", { kind });
+    sendJson(response, 200, { deleted: id });
+    return;
+  }
+
   if (request.method === "GET" && suffix === "variables") {
     const data = await railwayGraphql(
       "query variables($projectId: String!, $environmentId: String!, $serviceId: String) { variables(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId) }",
@@ -630,7 +682,7 @@ async function handle(request, response) {
   }
 
 
-  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|source|deploy|restart|stop|redeploy|settings)$/);
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|domains|source|deploy|restart|stop|redeploy|settings)$/);
   if (ownedApiMatch) {
     const user = readSession(request);
     if (!user || !readAccessList().includes(user.id)) {
