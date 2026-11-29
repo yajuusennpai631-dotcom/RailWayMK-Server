@@ -235,7 +235,7 @@ export default function App() {
               </form>
             </section>
           ) : page === "logs" ? (
-            <section className="panel logs-panel"><div className="panel-title"><div><h2>イベントログ</h2><p>操作履歴・デプロイログ</p></div></div><div className="log-empty">ログ取得機能は次の実装段階で接続します。</div></section>
+            <section className="panel logs-panel"><div className="panel-title"><div><h2>イベントログ</h2><p>操作履歴・デプロイログ</p></div></div><div className="log-empty">ログは各サービスの詳細画面から確認できます。サービスを選択し、「ログ」タブを開いてください。<button className="secondary-button" onClick={() => go("projects")}>サービス一覧を開く</button></div></section>
           ) : page === "admin" ? (
             <AdminPanel notify={notify} />
           ) : (
