@@ -58,6 +58,7 @@ The allowlist and service ownership registry are stored under `DATA_DIR` on the 
 - Railway-generated and custom domain management, including DNS verification details.
 - GitHub App user authorization, encrypted token storage, repository listing, and per-user repository access checks. Railway source connection still requires the Railway-linked GitHub identity to have access to the repository; user OAuth does not bypass Railway permissions.
 - Manual deploy, redeploy, restart and stop actions.
+- Browser-based ZIP upload deployment through Railway CLI. ZIP files are limited to 20 MB, 1,000 entries and 100 MB extracted size; unsafe paths, symlinks and encrypted entries are rejected.
 - Deployment history and latest build/runtime logs.
 - CPU and memory metric reads for the previous hour.
 - Background resource monitor checks every minute. When CPU exceeds 0.25 vCPU or memory exceeds 256 MB, it queues an owner-specific warning DM for MAKUMAKUBOTmini. If usage remains over either threshold for 12 hours, the latest active deployment is stopped. Recovery before the deadline cancels the pending stop and queues a recovery DM.
@@ -68,7 +69,7 @@ The allowlist and service ownership registry are stored under `DATA_DIR` on the 
 
 ## Remaining limitations
 
-- ZIP upload and direct ZIP deployment are not implemented. The current deployment path is GitHub-connected repositories.
+- Browser ZIP deployment runs uploaded source in the user's Railway service. Since all tenant services share one Railway project, private-network isolation between tenants is not guaranteed; only trusted users and code should be allowed. The current deployment path is GitHub-connected repositories.
 - Resource monitoring uses Railway metric samples; if Railway does not return both CPU and memory samples, the monitor skips that cycle. The policy is enforced by stopping a deployment after the 12-hour grace period, not by a hard container CPU/RAM quota.
 - Historical metric charts, log streaming, and rollback UI remain future work.
 - The admin panel is hidden by server-side authorization unless the signed-in Discord ID appears in `ADMIN_DISCORD_IDS`.
