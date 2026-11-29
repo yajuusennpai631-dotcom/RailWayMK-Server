@@ -117,6 +117,8 @@ function readPlatformStore() {
   if (!existsSync(platformFile)) writeFileSync(platformFile, JSON.stringify({ services: [] }) + "\n", { mode: 0o600 });
   const value = JSON.parse(readFileSync(platformFile, "utf8"));
   if (!value || !Array.isArray(value.services)) throw new Error("Platform store is invalid");
+  if (!value.monitoring || typeof value.monitoring !== "object") value.monitoring = {};
+  if (!Array.isArray(value.alerts)) value.alerts = [];
   return value;
 }
 
@@ -371,6 +373,83 @@ async function serviceMetrics(serviceId) {
   };
 }
 
+
+const RESOURCE_LIMITS = { cpuCores: 0.25, memoryMB: 256 };
+const RESOURCE_GRACE_MS = 12 * 60 * 60 * 1000;
+let monitorRunning = false;
+
+function queueResourceAlert(store, service, kind, metrics, overLimitSince) {
+  store.alerts.push({
+    id: randomBytes(16).toString("hex"),
+    ownerId: service.ownerId,
+    serviceId: service.id,
+    serviceName: service.name,
+    kind,
+    metrics,
+    overLimitSince,
+    createdAt: new Date().toISOString(),
+    deliveredAt: null,
+  });
+  if (store.alerts.length > 500) store.alerts = store.alerts.slice(-500);
+}
+
+async function monitorServices() {
+  if (monitorRunning) return;
+  monitorRunning = true;
+  try {
+    await serializeMutation(async () => {
+      const store = readPlatformStore();
+      let changed = false;
+      for (const service of store.services) {
+        try {
+          const metrics = await serviceMetrics(service.id);
+          if (metrics.cpuCores == null || metrics.memoryMB == null) continue;
+          const over = metrics.cpuCores > RESOURCE_LIMITS.cpuCores || metrics.memoryMB > RESOURCE_LIMITS.memoryMB;
+          const state = store.monitoring[service.id] || {
+            overLimitSince: null, warningQueued: false, autoStopped: false, lastMetrics: null,
+          };
+          state.lastMetrics = metrics;
+          if (over) {
+            if (!state.overLimitSince) {
+              state.overLimitSince = new Date().toISOString();
+              state.warningQueued = false;
+              state.autoStopped = false;
+            }
+            if (!state.warningQueued) {
+              queueResourceAlert(store, service, "warning", metrics, state.overLimitSince);
+              state.warningQueued = true;
+            }
+            if (Date.now() - Date.parse(state.overLimitSince) >= RESOURCE_GRACE_MS && !state.autoStopped) {
+              const deployments = await latestDeployments(service.id, 1);
+              const deployment = deployments[0];
+              if (deployment && ["SUCCESS", "DEPLOYING", "CRASHED"].includes(deployment.status)) {
+                await railwayGraphql("mutation stop($id: String!) { deploymentStop(id: $id) }", { id: deployment.id });
+                queueResourceAlert(store, service, "stopped", metrics, state.overLimitSince);
+                state.autoStopped = true;
+                auditAction("system", service.id, "resource.auto_stop", {
+                  cpuCores: metrics.cpuCores, memoryMB: metrics.memoryMB, graceHours: 12,
+                });
+              }
+            }
+          } else if (state.overLimitSince) {
+            if (!state.autoStopped) queueResourceAlert(store, service, "recovered", metrics, state.overLimitSince);
+            state.overLimitSince = null;
+            state.warningQueued = false;
+            state.autoStopped = false;
+          }
+          store.monitoring[service.id] = state;
+          changed = true;
+        } catch (error) {
+          console.error("Resource monitor failed for service", service.id, error.message);
+        }
+      }
+      if (changed) writePlatformStore(store);
+    });
+  } finally {
+    monitorRunning = false;
+  }
+}
+
 async function handleOwnedServiceApi(request, response, user, url, serviceId) {
   ownedService(serviceId, user.id);
   const { projectId, environmentId } = serviceConfig();
@@ -594,6 +673,30 @@ async function handle(request, response) {
     url = new URL(request.url || "/", "http://localhost");
   } catch {
     response.writeHead(400).end("Bad Request");
+    return;
+  }
+
+  if (url.pathname === "/api/internal/resource-alerts") {
+    if (!adminAuthorized(request)) {
+      sendJson(response, 401, { error: "Unauthorized" });
+      return;
+    }
+    if (request.method === "GET") {
+      const store = readPlatformStore();
+      sendJson(response, 200, { alerts: store.alerts.filter(item => !item.deliveredAt).slice(0, 50) });
+      return;
+    }
+    const match = url.pathname.match(/^\\/api\\/internal\\/resource-alerts\\/([a-f0-9]{32})\\/ack$/);
+    if (request.method === "POST" && match) {
+      const store = readPlatformStore();
+      const alert = store.alerts.find(item => item.id === match[1]);
+      if (!alert) { sendJson(response, 404, { error: "Alert not found" }); return; }
+      alert.deliveredAt = new Date().toISOString();
+      writePlatformStore(store);
+      sendJson(response, 200, { acknowledged: true });
+      return;
+    }
+    response.writeHead(405, { Allow: "GET, POST" }).end();
     return;
   }
 
@@ -850,4 +953,6 @@ createServer((request, response) => {
   });
 }).listen(port, "0.0.0.0", () => {
   process.stdout.write(`RailWayMK Server listening on port ${port}\n`);
+  setTimeout(() => void monitorServices(), 15000);
+  setInterval(() => void monitorServices(), 60 * 1000);
 });
