@@ -114,7 +114,7 @@ let mutationQueue = Promise.resolve();
 
 function readPlatformStore() {
   mkdirSync(dataDir, { recursive: true });
-  if (!existsSync(platformFile)) writeFileSync(platformFile, JSON.stringify({ services: [] }) + "\\n", { mode: 0o600 });
+  if (!existsSync(platformFile)) writeFileSync(platformFile, JSON.stringify({ services: [] }) + "\n", { mode: 0o600 });
   const value = JSON.parse(readFileSync(platformFile, "utf8"));
   if (!value || !Array.isArray(value.services)) throw new Error("Platform store is invalid");
   return value;
@@ -122,7 +122,7 @@ function readPlatformStore() {
 
 function writePlatformStore(value) {
   const temporary = `${platformFile}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(temporary, JSON.stringify(value) + "\\n", { mode: 0o600 });
+  writeFileSync(temporary, JSON.stringify(value) + "\n", { mode: 0o600 });
   renameSync(temporary, platformFile);
 }
 
@@ -210,7 +210,7 @@ async function handleServicesApi(request, response, user) {
     }
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const type = body.type;
-    if (!name || name.length > 48 || /[\\r\\n\\0]/.test(name)) {
+    if (!name || name.length > 48 || /[\r\n\0]/.test(name)) {
       sendJson(response, 400, { error: "サービス名は1〜48文字で指定してください。" });
       return;
     }
