@@ -28,6 +28,7 @@ Set these on the existing `RailWayMK-Server` service:
 | `DISCORD_REDIRECT_URI` | `https://railwaymk-server-production.up.railway.app/auth/callback` |
 | `SESSION_SECRET` | HMAC session signing secret |
 | `OPS_API_TOKEN` | Secret shared only with MAKUMAKUBOTmini's ops integration |
+| `ADMIN_DISCORD_IDS` | Comma-separated Discord IDs allowed to open the web admin panel |
 | `DATA_DIR` | Persistent volume path, `/data` |
 
 Use either `RAILWAY_PROJECT_TOKEN` or `RAILWAY_API_TOKEN`. Project token authentication uses the `Project-Access-Token` header; account/workspace tokens use `Authorization: Bearer`.
@@ -44,14 +45,26 @@ The MAKUMAKUBOTmini owner-only ops commands manage the Discord allowlist:
 
 The allowlist and service ownership registry are stored under `DATA_DIR` on the persistent Railway volume.
 
-## Current implementation scope
+## Implemented dashboard features
 
-- Discord OAuth2 allowlist login.
-- Server-side service creation in the fixed shared project/environment.
-- Owner-scoped service listing and deletion.
-- Enforced per-user service quotas.
+- Discord OAuth2 allowlist login and owner-scoped service access.
+- Service creation, listing, rename and owner-only deletion.
+- GitHub repository and branch connection through Railway; Railway handles push-triggered auto deploys.
+- Manual deploy, redeploy, restart and stop actions.
+- Deployment history and latest build/runtime logs.
+- CPU and memory metric reads for the previous hour.
+- Service-scoped environment variable upsert and delete. Values are never returned to the browser; only variable names are listed.
+- Persistent audit events for service actions and variable changes.
+- Optional web admin panel controlled by `ADMIN_DISCORD_IDS`, with allowlist management, service inventory and recent audit history.
 - Monochrome responsive dashboard.
-- ZIP upload, source attachment, build/deploy, logs, live metrics, CPU/memory enforcement and automatic suspension are not implemented yet. The 256 MB / 0.25 vCPU values remain policy targets until the resource monitor is added.
+
+## Remaining limitations
+
+- ZIP upload and direct ZIP deployment are not implemented. The current deployment path is GitHub-connected repositories.
+- CPU/memory values are monitored and displayed, but the 256 MB / 0.25 vCPU policy is not yet enforced by a background worker. Automatic warning and stop are not enabled.
+- Custom domain management, historical metric charts, log streaming, rollback UI and admin force-stop/delete controls remain future work.
+- The admin panel is hidden by server-side authorization unless the signed-in Discord ID appears in `ADMIN_DISCORD_IDS`.
+- Service variables can contain secrets. Their values are sent only to Railway and are never logged or returned to the client.
 
 ## Development
 
