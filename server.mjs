@@ -549,7 +549,7 @@ function auditAction(userId, serviceId, action, details = {}) {
 async function latestDeployments(serviceId, first = 10) {
   const { projectId, environmentId } = serviceConfig();
   const data = await railwayGraphql(
-    "query deployments($input: DeploymentListInput!, $first: Int) { deployments(input: $input, first: $first) { edges { node { id status createdAt url meta { branch commitHash commitMessage } canRedeploy canRollback } } } }",
+    "query deployments($input: DeploymentListInput!, $first: Int) { deployments(input: $input, first: $first) { edges { node { id status createdAt url meta canRedeploy canRollback } } } }",
     { input: { projectId, serviceId, environmentId }, first },
   );
   return (data.deployments?.edges || []).map(edge => edge.node);
@@ -1303,7 +1303,7 @@ async function handle(request, response) {
     if (request.method === "POST" || request.method === "DELETE") {
       const body = JSON.parse(await readBody(request));
       const id = typeof body.discordId === "string" ? body.discordId.trim() : "";
-      if (!/^\\d{17,20}$/.test(id)) {
+      if (!/^\d{17,20}$/.test(id)) {
         sendJson(response, 400, { error: "DiscordユーザーIDが不正です。" });
         return;
       }
@@ -1325,7 +1325,7 @@ async function handle(request, response) {
       users: readAccessList(),
       services: store.services.map(({ id, name, type, ownerId, createdAt }) => ({ id, name, type, ownerId, createdAt })),
       audit: existsSync(join(dataDir, "platform-audit.jsonl"))
-        ? readFileSync(join(dataDir, "platform-audit.jsonl"), "utf8").trim().split("\\n").filter(Boolean).slice(-100).reverse().map(line => {
+        ? readFileSync(join(dataDir, "platform-audit.jsonl"), "utf8").trim().split("\n").filter(Boolean).slice(-100).reverse().map(line => {
           try { return JSON.parse(line); } catch { return null; }
         }).filter(Boolean)
         : [],
