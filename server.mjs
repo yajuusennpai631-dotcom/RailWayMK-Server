@@ -745,12 +745,12 @@ async function deployUploadedZip(request, response, user, serviceId, projectId, 
       ? join(extractedDir, topLevel[0].name)
       : extractedDir;
 
-    const token = process.env.RAILWAY_PROJECT_TOKEN || process.env.RAILWAY_API_TOKEN;
-    if (!token) throw uploadError("Railwayデプロイトークンが設定されていません。", 503);
     const cliEnv = { ...process.env };
     delete cliEnv.RAILWAY_TOKEN;
     delete cliEnv.RAILWAY_API_TOKEN;
-    cliEnv.RAILWAY_TOKEN = token;
+    if (process.env.RAILWAY_PROJECT_TOKEN) cliEnv.RAILWAY_TOKEN = process.env.RAILWAY_PROJECT_TOKEN;
+    else if (process.env.RAILWAY_API_TOKEN) cliEnv.RAILWAY_API_TOKEN = process.env.RAILWAY_API_TOKEN;
+    else throw uploadError("Railwayデプロイトークンが設定されていません。", 503);
 
     await new Promise((resolveDeploy, rejectDeploy) => {
       const child = spawn("railway", [
@@ -782,8 +782,11 @@ async function deployUploadedZip(request, response, user, serviceId, projectId, 
     auditAction(user.id, serviceId, "deployment.upload", { bytes: receivedBytes });
     sendJson(response, 202, { queued: true, message: "ZIPをRailwayへ送信しました。デプロイ履歴から状態を確認できます。" });
   } finally {
-    if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true });
-    uploadInProgress = false;
+    try {
+      if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true });
+    } finally {
+      uploadInProgress = false;
+    }
   }
 }
 
