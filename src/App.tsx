@@ -244,7 +244,7 @@ export default function App() {
                 <div className="setting-item"><div><strong>メモリ</strong><small>サービスごとの目標上限</small></div><b>256 MB</b></div>
                 <div className="setting-item"><div><strong>CPU</strong><small>サービスごとの目標上限</small></div><b>0.25 vCPU</b></div>
                 <div className="setting-item"><div><strong>超過時</strong><small>警告後、猶予時間経過で自動停止</small></div><b>自動停止</b></div>
-                <div className="notice-box"><ShieldCheck size={17} /><span>実際の制限強制・監視ワーカーはまだ未接続です。</span></div>
+                <div className="notice-box"><ShieldCheck size={17} /><span>1分間隔で監視し、CPU 0.25 vCPUまたはメモリ256 MBを超えた場合にMAKUMAKUBOTminiからDM通知します。12時間以内に回復しなければ自動停止します。</span></div>
               </section>
               <section className="panel"><div className="panel-title"><div><h2>共用構成</h2><p>Railwayリソースの配置</p></div><Server size={19} /></div>
                 <div className="setting-item"><div><strong>Project</strong><small>全利用者で共用</small></div><b>1</b></div>
