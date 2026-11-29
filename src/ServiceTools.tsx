@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Activity, Clock3, GitBranch, Play, RotateCw, Square, TerminalSquare, Trash2, UploadCloud, Variable, RefreshCw } from "lucide-react";
+import { Activity, Clock3, GitBranch, Play, RotateCw, Square, TerminalSquare, Trash2, UploadCloud, Variable, RefreshCw, Globe2 } from "lucide-react";
 
 type ServiceRef = { id: string; name: string; type: "Website" | "Discord Bot" };
 type Deployment = { id: string; status: string; createdAt: string; url?: string | null; meta?: { branch?: string; commitHash?: string; commitMessage?: string } | null; canRedeploy?: boolean; canRollback?: boolean };
 type LogLine = { timestamp: string; message: string; severity?: string };
+type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
 type Metrics = { cpuCores: number | null; cpuPercentOfLimit: number | null; memoryMB: number | null; memoryPercentOfLimit: number | null };
 
 async function api(path: string, init?: RequestInit) {
@@ -21,6 +22,8 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [stream, setStream] = useState<"deploy" | "build">("deploy");
   const [variables, setVariables] = useState<string[]>([]);
+  const [domains, setDomains] = useState<{ serviceDomains: DomainEntry[]; customDomains: DomainEntry[] }>({ serviceDomains: [], customDomains: [] });
+  const [customDomain, setCustomDomain] = useState("");
   const [variableName, setVariableName] = useState("");
   const [variableValue, setVariableValue] = useState("");
   const [repo, setRepo] = useState("");
@@ -44,6 +47,11 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     setLogs(data.logs || []);
   }, [base, stream]);
 
+  const loadDomains = useCallback(async () => {
+    const data = await api(base + "/domains");
+    setDomains({ serviceDomains: data.serviceDomains || [], customDomains: data.customDomains || [] });
+  }, [base]);
+
   const loadVariables = useCallback(async () => {
     const data = await api(base + "/variables");
     setVariables(data.names || []);
@@ -51,8 +59,8 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
 
   useEffect(() => {
     setNewName(service.name);
-    void Promise.allSettled([loadDeployments(), loadMetrics(), loadLogs(), loadVariables()]);
-  }, [service.id, service.name, loadDeployments, loadMetrics, loadLogs, loadVariables]);
+    void Promise.allSettled([loadDeployments(), loadMetrics(), loadLogs(), loadVariables(), loadDomains()]);
+  }, [service.id, service.name, loadDeployments, loadMetrics, loadLogs, loadVariables, loadDomains]);
 
   async function action(name: "deploy" | "restart" | "stop" | "redeploy") {
     if (busy) return;
@@ -81,6 +89,33 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       notify(error instanceof Error ? error.message : "GitHub接続に失敗しました。");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function createDomain(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const data = await api(base + "/domains", { method: "POST", body: JSON.stringify({ domain: customDomain.trim() }) });
+      setCustomDomain("");
+      await loadDomains();
+      if (data.kind === "custom") notify("カスタムドメインを追加しました。DNSレコードを設定してください。");
+      else notify("Railwayドメインを作成しました。");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "ドメインを追加できませんでした。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteDomain(id: string, kind: "service" | "custom") {
+    if (!window.confirm("このドメインを削除しますか？")) return;
+    try {
+      await api(base + "/domains", { method: "DELETE", body: JSON.stringify({ id, kind }) });
+      await loadDomains();
+      notify("ドメインを削除しました。");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "ドメインを削除できませんでした。");
     }
   }
 
@@ -128,7 +163,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
 
   const tabs = [
     ["deploy", "デプロイ", Activity], ["github", "GitHub", GitBranch], ["metrics", "監視", Activity],
-    ["logs", "ログ", TerminalSquare], ["variables", "環境変数", Variable], ["settings", "設定", RefreshCw],
+    ["logs", "ログ", TerminalSquare], ["domains", "ドメイン", Globe2], ["variables", "環境変数", Variable], ["settings", "設定", RefreshCw],
   ] as const;
 
   return <section className="tools-panel">
@@ -165,6 +200,17 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       <div className="tools-heading"><div><h3>ログ</h3><p>最新デプロイのログを表示します。</p></div><button className="secondary-button" onClick={() => void loadLogs()}><RefreshCw size={14} /> 更新</button></div>
       <div className="tools-actions"><button className={stream === "deploy" ? "secondary-button selected" : "secondary-button"} onClick={() => setStream("deploy")}>実行ログ</button><button className={stream === "build" ? "secondary-button selected" : "secondary-button"} onClick={() => setStream("build")}>ビルドログ</button></div>
       <div className="tools-log">{logs.map((line, index) => <div key={index}><time>{new Date(line.timestamp).toLocaleTimeString("ja-JP")}</time><span>{line.severity || "INFO"}</span><code>{line.message}</code></div>)}{logs.length === 0 && <p>ログはありません。</p>}</div>
+    </div>}
+    {tab === "domains" && <div className="tools-content">
+      <div className="tools-heading"><div><h3>ドメイン管理</h3><p>Railwayドメインまたは所有するカスタムドメインを追加できます。</p></div><Globe2 size={19} /></div>
+      <form className="tools-form" onSubmit={createDomain}>
+        <label>カスタムドメイン（任意）<input value={customDomain} onChange={e => setCustomDomain(e.target.value)} placeholder="app.example.com（空欄ならRailwayドメイン）" /></label>
+        <button className="primary-button" disabled={busy}>ドメインを追加</button>
+      </form>
+      <h4>Railwayドメイン</h4>
+      <div className="tools-list">{domains.serviceDomains.map(domain => <div className="tools-list-row" key={domain.id}><div><strong>{domain.domain}</strong><small>Port: {domain.targetPort ?? "自動"}</small></div><button className="icon-button" onClick={() => void deleteDomain(domain.id, "service")} aria-label="ドメインを削除"><Trash2 size={15} /></button></div>)}{domains.serviceDomains.length === 0 && <p className="tools-muted">Railwayドメインはありません。</p>}</div>
+      <h4>カスタムドメイン</h4>
+      <div className="tools-list">{domains.customDomains.map(domain => <div className="tools-list-row" key={domain.id}><div><strong>{domain.domain}</strong><small>Certificate: {domain.status?.certificateStatus || "Pending"}</small>{domain.status?.dnsRecords?.map((record, index) => <small key={index}>{record.hostlabel || "@"} · {record.status} · {record.requiredValue}</small>)}</div><button className="icon-button" onClick={() => void deleteDomain(domain.id, "custom")} aria-label="カスタムドメインを削除"><Trash2 size={15} /></button></div>)}{domains.customDomains.length === 0 && <p className="tools-muted">カスタムドメインはありません。</p>}</div>
     </div>}
     {tab === "variables" && <div className="tools-content">
       <div className="tools-heading"><div><h3>環境変数・Secret</h3><p>登録済みの値は取得・表示しません。</p></div><Variable size={19} /></div>
