@@ -88,6 +88,24 @@ export default function App() {
     setMobileOpen(false);
   }
 
+  async function deleteService(service: Service) {
+    if (!window.confirm(`「${service.name}」を削除しますか？Railway上のサービスとデプロイも削除されます。`)) return;
+    try {
+      const response = await fetch("/api/services", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serviceId: service.id }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "サービスを削除できませんでした。");
+      setSelected(null);
+      await loadServices();
+      notify("サービスを削除しました。");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "サービスを削除できませんでした。");
+    }
+  }
+
   async function createService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!newName.trim() || creating) return;
@@ -168,7 +186,7 @@ export default function App() {
                 <Metric icon={Activity} label="メモリ使用量" value={activeService.memory === null ? "—" : `${activeService.memory} MB`} sub="上限目標 256 MB" />
                 <Metric icon={HardDrive} label="作成日時" value={activeService.updated} sub="Railwayサービス" />
               </div>
-              <div className="notice-box"><ShieldCheck size={17} /><span>このサービスは共有プロジェクト内であなたのDiscord IDに紐付いています。リソース監視・起動停止・ログ取得は次段階で接続します。</span></div>
+              <div className="notice-box"><ShieldCheck size={17} /><span>このサービスは共有プロジェクト内であなたのDiscord IDに紐付いています。リソース監視・起動停止・ログ取得は次段階で接続します。</span></div>\n              <div className="button-row"><button className="secondary-button" onClick={() => void deleteService(activeService)}>サービスを削除</button></div>
               <button className="text-button" onClick={() => setSelected(null)}>← サービス一覧に戻る</button>
             </section>
           ) : page === "overview" ? (
