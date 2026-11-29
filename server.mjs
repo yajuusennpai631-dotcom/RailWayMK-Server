@@ -237,7 +237,7 @@ async function handleServicesApi(request, response, user) {
     const railwayName = `u${suffix}-${safeName}`.slice(0, 48);
     const data = await railwayGraphql(
       "mutation createService($input: ServiceCreateInput!) { serviceCreate(input: $input) { id name } }",
-      { input: { projectId, name: railwayName } },
+      { input: { projectId, environmentId: process.env.RAILWAY_ENVIRONMENT_ID, name: railwayName } },
     );
     const created = data.serviceCreate;
     if (!created?.id) throw new Error("Railway did not return a service ID");
