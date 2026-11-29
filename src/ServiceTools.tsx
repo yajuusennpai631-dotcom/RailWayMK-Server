@@ -84,7 +84,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     }
   }
 
-  async function saveVariable(event: React.FormEvent) {
+  async function saveVariable(event: FormEvent) {
     event.preventDefault();
     if (!variableName.trim() || !variableValue || busy) return;
     setBusy(true);
