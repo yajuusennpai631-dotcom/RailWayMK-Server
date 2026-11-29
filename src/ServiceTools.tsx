@@ -8,6 +8,7 @@ type LogLine = { timestamp: string; message: string; severity?: string };
 type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { verificationToken?: string; certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
 type Metrics = { cpuCores: number | null; cpuPercentOfLimit: number | null; memoryMB: number | null; memoryPercentOfLimit: number | null };
 type GitHubRepo = { fullName: string; defaultBranch: string; private: boolean; htmlUrl: string };
+type UploadTracking = { baselineDeploymentId: string | null; startedAt: number; deploymentId: string | null; status: string; details?: string[] };
 
 async function api(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
@@ -37,6 +38,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [zipInputKey, setZipInputKey] = useState(0);
   const [uploading, setUploading] = useState(false);
+  const [uploadTracking, setUploadTracking] = useState<UploadTracking | null>(null);
   const [tab, setTab] = useState<"deploy" | "github" | "metrics" | "logs" | "domains" | "variables" | "settings">("deploy");
 
   const loadDeployments = useCallback(async () => {
@@ -81,6 +83,65 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     void Promise.allSettled([loadDeployments(), loadMetrics(), loadLogs(), loadVariables(), loadDomains(), loadGitHub()]);
   }, [service.id, service.name, loadDeployments, loadMetrics, loadLogs, loadVariables, loadDomains, loadGitHub]);
 
+  useEffect(() => {
+    if (!uploadTracking || ["SUCCESS", "FAILED", "CRASHED", "WAITING"].includes(uploadTracking.status)) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const poll = async () => {
+      try {
+        const data = await api(base + "/deployments");
+        if (cancelled) return;
+        const items: Deployment[] = data.deployments || [];
+        setDeployments(items);
+        const deployment = uploadTracking.deploymentId
+          ? items.find(item => item.id === uploadTracking.deploymentId)
+          : items.find(item => item.id !== uploadTracking.baselineDeploymentId && Date.parse(item.createdAt) >= uploadTracking.startedAt - 5000);
+
+        if (deployment) {
+          const status = deployment.status.toUpperCase();
+          if (status === "SUCCESS") {
+            setUploadTracking({ ...uploadTracking, deploymentId: deployment.id, status });
+            return;
+          }
+          if (status === "FAILED" || status === "CRASHED") {
+            const [buildResult, deployResult] = await Promise.all([
+              api(base + "/logs?stream=build").catch(() => ({ logs: [] })),
+              api(base + "/logs?stream=deploy").catch(() => ({ logs: [] })),
+            ]);
+            if (cancelled) return;
+            const errors = [...(buildResult.logs || []), ...(deployResult.logs || [])]
+              .filter((line: LogLine) => line.severity?.toLowerCase() === "error")
+              .slice(-3)
+              .map((line: LogLine) => line.message
+                .replace(/(token|secret|password|api[_-]?key)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+                .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+                .slice(0, 240));
+            setUploadTracking({ ...uploadTracking, deploymentId: deployment.id, status, details: errors });
+            return;
+          }
+          if (uploadTracking.deploymentId !== deployment.id || uploadTracking.status !== status) {
+            setUploadTracking({ ...uploadTracking, deploymentId: deployment.id, status });
+            return;
+          }
+        }
+
+        if (Date.now() - uploadTracking.startedAt >= 180000) {
+          setUploadTracking({ ...uploadTracking, status: "WAITING" });
+          return;
+        }
+      } catch {
+      }
+      if (!cancelled) timer = setTimeout(poll, 4000);
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [base, uploadTracking]);
+
   async function action(name: "deploy" | "restart" | "stop" | "redeploy") {
     if (busy) return;
     if ((name === "stop" || name === "restart" || name === "redeploy") && !window.confirm(name === "stop" ? "このサービスを停止しますか？" : name === "restart" ? "このサービスを再起動しますか？" : "最新のデプロイを再デプロイしますか？")) return;
@@ -109,6 +170,9 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     }
     setUploading(true);
     try {
+      const before = await api(base + "/deployments").catch(() => ({ deployments: [] }));
+      const baselineDeploymentId = before.deployments?.[0]?.id || null;
+      const startedAt = Date.now();
       const response = await fetch(base + "/upload", {
         method: "POST",
         headers: { "Content-Type": "application/zip" },
@@ -118,7 +182,8 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       if (!response.ok) throw new Error(data.error || "ZIPのアップロードに失敗しました。");
       setZipFile(null);
       setZipInputKey(value => value + 1);
-      notify(data.message || "ZIPをRailwayへ送信しました。");
+      setUploadTracking({ baselineDeploymentId, startedAt, deploymentId: null, status: "QUEUED" });
+      notify("アップロードを受け付けました。デプロイ状態を確認しています。");
       await loadDeployments();
       onChanged();
     } catch (error) {
@@ -246,6 +311,12 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
           <input key={zipInputKey} type="file" accept=".zip,application/zip" onChange={event => setZipFile(event.target.files?.[0] || null)} />
         </label>
         <div className="zip-upload-footer"><span>{zipFile ? `${zipFile.name} · ${(zipFile.size / 1024 / 1024).toFixed(1)} MB` : "ZIPファイルが選択されていません。"}</span><button type="button" className="primary-button" disabled={!zipFile || busy || uploading} onClick={() => void uploadZip()}>{uploading ? "アップロード中..." : "アップロードしてデプロイ"}</button></div>
+        {uploadTracking && <div className={"zip-deploy-status " + (uploadTracking.status === "SUCCESS" ? "is-success" : ["FAILED", "CRASHED"].includes(uploadTracking.status) ? "is-error" : "")} role="status" aria-live="polite">
+          <strong>{uploadTracking.status === "QUEUED" ? "アップロード受付済み" : uploadTracking.status === "BUILDING" ? "ビルド中" : uploadTracking.status === "DEPLOYING" ? "アプリ起動中" : uploadTracking.status === "SUCCESS" ? "デプロイ成功" : uploadTracking.status === "FAILED" ? "デプロイ失敗" : uploadTracking.status === "CRASHED" ? "アプリ起動失敗" : uploadTracking.status === "WAITING" ? "デプロイ履歴を確認できません" : uploadTracking.status}</strong>
+          <span>{uploadTracking.deploymentId ? "Deployment: " + uploadTracking.deploymentId.slice(0, 8) : uploadTracking.status === "WAITING" ? "受付後3分経過しました。履歴を更新して状態を確認してください。" : "Railwayの状態を確認しています。"}</span>
+          {uploadTracking.details?.map((detail, index) => <code key={index}>{detail}</code>)}
+          {uploadTracking.status === "WAITING" && <button type="button" className="secondary-button" onClick={() => { setUploadTracking(null); void loadDeployments(); }}>状態確認を終了</button>}
+        </div>}
         <p className="tools-note">ZIP内のパストラバーサル・リンク・過大な展開サイズを検査します。ソースコード内にAPIキーやパスワードを含めないでください。</p><p className="tools-note">共有Railwayプロジェクト内で実行されます。Private Networkingによるサービス間の完全な分離は保証されないため、信頼できるコードのみをアップロードしてください。</p>
       </section>
       <h4>デプロイ履歴</h4>
