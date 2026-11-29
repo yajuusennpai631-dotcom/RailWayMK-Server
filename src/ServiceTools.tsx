@@ -30,7 +30,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const [branch, setBranch] = useState("main");
   const [newName, setNewName] = useState(service.name);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"deploy" | "github" | "metrics" | "logs" | "variables" | "settings">("deploy");
+  const [tab, setTab] = useState<"deploy" | "github" | "metrics" | "logs" | "domains" | "variables" | "settings">("deploy");
 
   const loadDeployments = useCallback(async () => {
     const data = await api(base + "/deployments");
