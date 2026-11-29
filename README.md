@@ -29,11 +29,17 @@ Set these on the existing `RailWayMK-Server` service:
 | `SESSION_SECRET` | HMAC session signing secret |
 | `OPS_API_TOKEN` | Secret shared only with MAKUMAKUBOTmini's ops integration |
 | `ADMIN_DISCORD_IDS` | Comma-separated Discord IDs allowed to open the web admin panel |
+| `GITHUB_APP_CLIENT_ID` | GitHub App client ID for user authorization |
+| `GITHUB_APP_CLIENT_SECRET` | GitHub App client secret; server-side only |
+| `GITHUB_REDIRECT_URI` | `https://railwaymk-server-production.up.railway.app/auth/github/callback` |
+| `GITHUB_TOKEN_ENCRYPTION_KEY` | Base64-encoded 32-byte AES-256-GCM encryption key for stored GitHub tokens |
 | `DATA_DIR` | Persistent volume path, `/data` |
 
 Use either `RAILWAY_PROJECT_TOKEN` or `RAILWAY_API_TOKEN`. Project token authentication uses the `Project-Access-Token` header; account/workspace tokens use `Authorization: Bearer`.
 
 The token must be permitted to create and delete services in the shared project. Do not put any Railway token in frontend variables.
+
+Create a GitHub App with user authorization enabled and read-only repository metadata and contents permissions. Set its callback URL to `GITHUB_REDIRECT_URI`. Generate `GITHUB_TOKEN_ENCRYPTION_KEY` with `openssl rand -base64 32`. GitHub tokens and refresh tokens are encrypted at rest in `DATA_DIR`; they are never returned to the browser. The Railway-linked GitHub identity must separately have access to a selected repository for Railway `serviceConnect` to succeed.
 
 ## Access management
 
@@ -50,10 +56,11 @@ The allowlist and service ownership registry are stored under `DATA_DIR` on the 
 - Discord OAuth2 allowlist login and owner-scoped service access.
 - Service creation, listing, rename and owner-only deletion.
 - Railway-generated and custom domain management, including DNS verification details.
-- GitHub repository and branch connection through Railway; Railway handles push-triggered auto deploys.
+- GitHub App user authorization, encrypted token storage, repository listing, and per-user repository access checks. Railway source connection still requires the Railway-linked GitHub identity to have access to the repository; user OAuth does not bypass Railway permissions.
 - Manual deploy, redeploy, restart and stop actions.
 - Deployment history and latest build/runtime logs.
 - CPU and memory metric reads for the previous hour.
+- Background resource monitor checks every minute. When CPU exceeds 0.25 vCPU or memory exceeds 256 MB, it queues an owner-specific warning DM for MAKUMAKUBOTmini. If usage remains over either threshold for 12 hours, the latest active deployment is stopped. Recovery before the deadline cancels the pending stop and queues a recovery DM.
 - Service-scoped environment variable upsert and delete. Values are never returned to the browser; only variable names are listed.
 - Persistent audit events for service actions and variable changes.
 - Optional web admin panel controlled by `ADMIN_DISCORD_IDS`, with allowlist management, service inventory, recent audit history, and force stop/restart/delete controls.
@@ -62,7 +69,7 @@ The allowlist and service ownership registry are stored under `DATA_DIR` on the 
 ## Remaining limitations
 
 - ZIP upload and direct ZIP deployment are not implemented. The current deployment path is GitHub-connected repositories.
-- CPU/memory values are monitored and displayed, but the 256 MB / 0.25 vCPU policy is not yet enforced by a background worker. Automatic warning and stop are not enabled.
+- Resource monitoring uses Railway metric samples; if Railway does not return both CPU and memory samples, the monitor skips that cycle. The policy is enforced by stopping a deployment after the 12-hour grace period, not by a hard container CPU/RAM quota.
 - Historical metric charts, log streaming, and rollback UI remain future work.
 - The admin panel is hidden by server-side authorization unless the signed-in Discord ID appears in `ADMIN_DISCORD_IDS`.
 - Service variables can contain secrets. Their values are sent only to Railway and are never logged or returned to the client.
