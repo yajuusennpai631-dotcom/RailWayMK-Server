@@ -719,8 +719,9 @@ async function deployUploadedZip(request, response, user, serviceId, projectId, 
   }
 
   uploadInProgress = true;
-  const temporaryDir = await mkdtemp(join(tmpdir(), "railwaymk-upload-"));
+  let temporaryDir;
   try {
+    temporaryDir = await mkdtemp(join(tmpdir(), "railwaymk-upload-"));
     const zipPath = join(temporaryDir, "source.zip");
     let receivedBytes = 0;
     await pipeline(
@@ -781,7 +782,7 @@ async function deployUploadedZip(request, response, user, serviceId, projectId, 
     auditAction(user.id, serviceId, "deployment.upload", { bytes: receivedBytes });
     sendJson(response, 202, { queued: true, message: "ZIPをRailwayへ送信しました。デプロイ履歴から状態を確認できます。" });
   } finally {
-    await rm(temporaryDir, { recursive: true, force: true });
+    if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true });
     uploadInProgress = false;
   }
 }
