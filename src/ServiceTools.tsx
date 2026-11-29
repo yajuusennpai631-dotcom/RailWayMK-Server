@@ -7,7 +7,7 @@ type Deployment = { id: string; status: string; createdAt: string; url?: string 
 type LogLine = { timestamp: string; message: string; severity?: string };
 type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { verificationToken?: string; certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
 type Metrics = { cpuCores: number | null; cpuPercentOfLimit: number | null; memoryMB: number | null; memoryPercentOfLimit: number | null };
-type HealthCheck = { ok: boolean; statusCode: number | null; latencyMs: number; checkedAt: string; error?: string };
+type HealthCheck = { ok: boolean; skipped?: boolean; statusCode: number | null; latencyMs: number; checkedAt: string; error?: string };
 type GitHubRepo = { fullName: string; defaultBranch: string; private: boolean; htmlUrl: string };
 type UploadTracking = { baselineDeploymentId: string | null; startedAt: number; deploymentId: string | null; status: string; details?: string[] };
 
@@ -204,7 +204,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     try {
       const result = await api(base + "/health-check") as HealthCheck;
       setHealth(result);
-      notify(result.ok ? "接続確認に成功しました。" : "接続確認で問題を検出しました。");
+      notify(result.skipped ? "このサービスはHTTP監視対象外です。" : result.ok ? "接続確認に成功しました。" : "接続確認で問題を検出しました。");
     } catch (error) {
       notify(error instanceof Error ? error.message : "接続確認に失敗しました。");
     } finally {
@@ -456,7 +456,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       </div>
       <div className="tools-list-row">
         <div><strong>公開URLの接続状態</strong><small>{health ? health.ok ? "正常応答 · HTTP " + health.statusCode : health.error || (health.statusCode ? "HTTP " + health.statusCode : "応答なし") : "まだ接続確認を実行していません。"}</small>{health && <small>{new Date(health.checkedAt).toLocaleString("ja-JP")} · {health.latencyMs} ms</small>}</div>
-        <strong>{health ? health.ok ? "正常" : "異常" : "未確認"}</strong>
+        <strong>{health ? health.skipped ? "対象外" : health.ok ? "正常" : "異常" : "未確認"}</strong>
       </div>
       <p className="tools-note">自動確認は約5分間隔で実行します。Railwayが発行した *.up.railway.app のHTTPS公開URLのみを確認します。最終確認: {health ? new Date(health.checkedAt).toLocaleString("ja-JP") : "まだありません"}。</p>
       <p className="tools-note">現在は監視表示のみです。閾値超過時の自動停止は、誤停止防止の猶予判定・通知・監視ワーカーを追加してから有効化します。</p>

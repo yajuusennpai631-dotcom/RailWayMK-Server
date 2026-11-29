@@ -578,6 +578,8 @@ async function serviceMetrics(serviceId) {
 
 
 async function probeServiceHealth(serviceId) {
+  const service = readPlatformStore().services.find(item => item.id === serviceId);
+  if (service?.type === "Discord Bot") return { ok: false, skipped: true, statusCode: null, latencyMs: 0, checkedAt: new Date().toISOString(), error: "Discord BotはHTTP監視対象外です。" };
   const deployments = await latestDeployments(serviceId, 1);
   const targetUrl = deployments[0]?.url;
   const checkedAt = new Date().toISOString();
