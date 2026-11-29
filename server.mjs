@@ -698,6 +698,52 @@ async function handle(request, response) {
     return;
   }
 
+  const adminServiceMatch = url.pathname.match(/^\/api\/admin\/services\/([0-9a-f-]{36})\/(stop|restart|delete)$/);
+  if (adminServiceMatch) {
+    const user = readSession(request);
+    const admins = (process.env.ADMIN_DISCORD_IDS || "").split(",").map(value => value.trim()).filter(value => /^\d{17,20}$/.test(value));
+    if (!user || !admins.includes(user.id)) {
+      sendJson(response, 403, { error: "管理者権限がありません。" });
+      return;
+    }
+    if (request.method !== "POST") {
+      response.writeHead(405, { Allow: "POST" }).end();
+      return;
+    }
+    try {
+      const serviceId = adminServiceMatch[1];
+      const action = adminServiceMatch[2];
+      const store = readPlatformStore();
+      const service = store.services.find(item => item.id === serviceId);
+      if (!service) {
+        sendJson(response, 404, { error: "サービスが見つかりません。" });
+        return;
+      }
+      if (action === "delete") {
+        await railwayGraphql("mutation deleteService($id: String!) { serviceDelete(id: $id) }", { id: serviceId });
+        store.services = store.services.filter(item => item.id !== serviceId);
+        writePlatformStore(store);
+      } else {
+        const deployments = await latestDeployments(serviceId, 1);
+        if (!deployments[0]) {
+          sendJson(response, 409, { error: "操作できるデプロイがありません。" });
+          return;
+        }
+        if (action === "stop") {
+          await railwayGraphql("mutation stop($id: String!) { deploymentStop(id: $id) }", { id: deployments[0].id });
+        } else {
+          await railwayGraphql("mutation restart($id: String!) { deploymentRestart(id: $id) }", { id: deployments[0].id });
+        }
+      }
+      auditAction(user.id, serviceId, "admin.service." + action, { ownerId: service.ownerId });
+      sendJson(response, 202, { serviceId, action });
+    } catch (error) {
+      console.error("Admin service action failed:", error.message);
+      sendJson(response, error.status || 500, { error: error.status ? error.message : "管理操作に失敗しました。" });
+    }
+    return;
+  }
+
   if (url.pathname === "/api/admin/overview") {
     const user = readSession(request);
     const admins = (process.env.ADMIN_DISCORD_IDS || "").split(",").map(value => value.trim()).filter(value => /^\d{17,20}$/.test(value));
