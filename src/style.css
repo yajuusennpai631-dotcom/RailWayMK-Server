@@ -490,3 +490,45 @@ tbody tr:hover{background:var(--surface-hover)}
   html{scroll-behavior:auto}
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+
+/* Browser ZIP deployment */
+.zip-upload-panel{
+  display:grid;
+  gap:13px;
+  margin:20px 0 22px;
+  padding:18px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--surface-raised);
+}
+.zip-upload-panel h4{margin:0 0 5px;font-size:13px;color:var(--text)}
+.zip-upload-panel>div:first-child p{margin:0;color:var(--muted);font-size:11px;line-height:1.7}
+.zip-file-picker{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+  width:fit-content;
+  max-width:100%;
+  padding:10px 12px;
+  border:1px solid var(--line-strong);
+  border-radius:8px;
+  color:var(--text);
+  background:#151a1d;
+  font-size:12px;
+  cursor:pointer;
+}
+.zip-file-picker:hover{background:var(--surface-hover);border-color:#66737b}
+.zip-file-picker input{max-width:100%;min-width:0;color:var(--text-secondary);font-size:11px}
+.zip-upload-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.zip-upload-footer>span{min-width:0;overflow-wrap:anywhere;color:var(--text-secondary);font-size:11px}
+.zip-upload-footer .primary-button{flex-shrink:0}
+.zip-upload-panel .tools-note{margin:0}
+@media(max-width:520px){
+  .zip-upload-panel{padding:14px}
+  .zip-file-picker{width:100%;align-items:flex-start;flex-direction:column}
+  .zip-file-picker input{width:100%}
+  .zip-upload-footer{align-items:stretch;flex-direction:column}
+  .zip-upload-footer .primary-button{width:100%}
+}
