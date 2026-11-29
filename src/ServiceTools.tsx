@@ -7,6 +7,7 @@ type Deployment = { id: string; status: string; createdAt: string; url?: string 
 type LogLine = { timestamp: string; message: string; severity?: string };
 type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { verificationToken?: string; certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
 type Metrics = { cpuCores: number | null; cpuPercentOfLimit: number | null; memoryMB: number | null; memoryPercentOfLimit: number | null };
+type GitHubRepo = { fullName: string; defaultBranch: string; private: boolean; htmlUrl: string };
 
 async function api(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
@@ -28,6 +29,9 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const [variableValue, setVariableValue] = useState("");
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
+  const [githubConnected, setGithubConnected] = useState(false);
+  const [githubLogin, setGithubLogin] = useState<string | null>(null);
+  const [githubRepos, setGithubRepos] = useState<GitHubRepo[]>([]);
   const [newName, setNewName] = useState(service.name);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"deploy" | "github" | "metrics" | "logs" | "domains" | "variables" | "settings">("deploy");
@@ -57,10 +61,22 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     setVariables(data.names || []);
   }, [base]);
 
+  const loadGitHub = useCallback(async () => {
+    const status = await api("/api/github/status");
+    setGithubConnected(Boolean(status.connected));
+    setGithubLogin(status.githubLogin || null);
+    if (status.connected) {
+      const data = await api("/api/github/repos");
+      setGithubRepos(data.repositories || []);
+    } else {
+      setGithubRepos([]);
+    }
+  }, []);
+
   useEffect(() => {
     setNewName(service.name);
-    void Promise.allSettled([loadDeployments(), loadMetrics(), loadLogs(), loadVariables(), loadDomains()]);
-  }, [service.id, service.name, loadDeployments, loadMetrics, loadLogs, loadVariables, loadDomains]);
+    void Promise.allSettled([loadDeployments(), loadMetrics(), loadLogs(), loadVariables(), loadDomains(), loadGitHub()]);
+  }, [service.id, service.name, loadDeployments, loadMetrics, loadLogs, loadVariables, loadDomains, loadGitHub]);
 
   async function action(name: "deploy" | "restart" | "stop" | "redeploy") {
     if (busy) return;
@@ -75,6 +91,20 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       notify(error instanceof Error ? error.message : "操作に失敗しました。");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function disconnectGitHub() {
+    if (!window.confirm("GitHub連携を解除しますか？")) return;
+    try {
+      await api("/api/github/connection", { method: "DELETE", body: "{}" });
+      setGithubConnected(false);
+      setGithubLogin(null);
+      setGithubRepos([]);
+      setRepo("");
+      notify("GitHub連携を解除しました。");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "GitHub連携を解除できませんでした。");
     }
   }
 
@@ -180,13 +210,21 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       <div className="tools-list">{deployments.map(item => <div className="tools-list-row" key={item.id}><div><strong>{item.status}</strong><small>{new Date(item.createdAt).toLocaleString("ja-JP")} · {item.meta?.branch || "branch unknown"}</small>{item.meta?.commitMessage && <small>{item.meta.commitMessage}</small>}</div><code>{item.id.slice(0, 8)}</code></div>)}{deployments.length === 0 && <p className="tools-muted">デプロイ履歴はありません。</p>}</div>
     </div>}
     {tab === "github" && <div className="tools-content">
-      <div className="tools-heading"><div><h3>GitHub連携</h3><p>リポジトリのPushを検知して自動デプロイします。</p></div><GitBranch size={19} /></div>
-      <form className="tools-form" onSubmit={connectGitHub}>
-        <label>リポジトリ（owner/repository）<input required value={repo} onChange={e => setRepo(e.target.value)} placeholder="example/my-discord-bot" /></label>
-        <label>ブランチ<input required value={branch} onChange={e => setBranch(e.target.value)} placeholder="main" /></label>
-        <button className="primary-button" disabled={busy || !repo.trim()}><GitBranch size={15} /> リポジトリを接続</button>
-      </form>
-      <p className="tools-note">Railway側で対象GitHubアカウント／リポジトリへの接続許可が必要です。接続に失敗した場合は、RailwayのGitHub App連携を確認してください。</p>
+      <div className="tools-heading"><div><h3>GitHub連携</h3><p>GitHub Appでアカウントを認証し、アクセス可能なリポジトリを選択します。</p></div><GitBranch size={19} /></div>
+      {!githubConnected ? <div className="tools-actions">
+        <button className="primary-button" onClick={() => { window.location.href = "/auth/github/login"; }}><GitBranch size={15} /> GitHubアカウントを接続</button>
+      </div> : <>
+        <div className="tools-list-row"><div><strong>接続済み: {githubLogin || "GitHub"}</strong><small>ユーザー認証済み。アクセストークンは暗号化してサーバーに保存されます。</small></div><button className="secondary-button" onClick={() => void disconnectGitHub()}>連携解除</button></div>
+        <form className="tools-form" onSubmit={connectGitHub}>
+          <label>リポジトリ<select required value={repo} onChange={e => { setRepo(e.target.value); const selected = githubRepos.find(item => item.fullName === e.target.value); if (selected) setBranch(selected.defaultBranch || "main"); }}>
+            <option value="">リポジトリを選択...</option>
+            {githubRepos.map(item => <option key={item.fullName} value={item.fullName}>{item.fullName}{item.private ? " (Private)" : ""}</option>)}
+          </select></label>
+          <label>ブランチ<input required value={branch} onChange={e => setBranch(e.target.value)} placeholder="main" /></label>
+          <button className="primary-button" disabled={busy || !repo.trim()}><GitBranch size={15} /> リポジトリを接続</button>
+        </form>
+      </>}
+      <p className="tools-note">GitHub OAuthは利用者のリポジトリアクセス確認に使用します。RailwayのserviceConnectはRailway側に接続済みのGitHubアカウントを使うため、Railway側にも対象リポジトリへのアクセス許可が必要です。OAuthだけでRailwayの接続権限を代替するものではありません。</p>
     </div>}
     {tab === "metrics" && <div className="tools-content">
       <div className="tools-heading"><div><h3>リソース監視</h3><p>直近1時間の最新サンプル。データがない場合は未取得と表示します。</p></div><button className="secondary-button" onClick={() => void loadMetrics()}><RefreshCw size={14} /> 更新</button></div>
