@@ -199,3 +199,38 @@ tbody tr:last-child td{border-bottom:0}
 .admin-refresh{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
 .admin-refresh>span{display:flex;align-items:center;gap:7px;color:var(--muted,#777);font-size:12px}
 @media(max-width:760px){.tools-content{padding:14px}.tools-tabs{padding:7px}.variable-form,.admin-layout{grid-template-columns:1fr}.variable-form button,.admin-refresh{grid-column:auto}.tools-metric-grid{grid-template-columns:1fr}.tools-log>div{grid-template-columns:60px 42px minmax(0,1fr);gap:6px}.admin-refresh{flex-wrap:wrap;gap:10px}}
+
+
+/* Motion */
+@keyframes rise-in{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
+@keyframes soft-pulse{0%,100%{opacity:.55;transform:scale(.92)}50%{opacity:1;transform:scale(1.08)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.content{animation:rise-in .38s cubic-bezier(.2,.7,.2,1) both}
+.panel,.stat-card{animation:rise-in .42s cubic-bezier(.2,.7,.2,1) both}
+.stats-grid .stat-card:nth-child(2){animation-delay:.04s}
+.stats-grid .stat-card:nth-child(3){animation-delay:.08s}
+.stats-grid .stat-card:nth-child(4){animation-delay:.12s}
+.nav-item,.primary-button,.secondary-button,.tools-tab{transition:background .18s ease,color .18s ease,border-color .18s ease,transform .18s ease,box-shadow .18s ease}
+.primary-button:hover,.secondary-button:hover{transform:translateY(-1px)}
+.primary-button:active,.secondary-button:active{transform:translateY(0) scale(.98)}
+.stat-card:hover,.panel:hover{border-color:#454545}
+.tools-tabs{scrollbar-width:thin}
+.github-page{max-width:900px;padding:22px}
+.github-connected{display:flex;align-items:center;gap:12px;padding:15px;border:1px solid #383838;border-radius:9px;background:#202020}
+.github-connected>div{flex:1;min-width:0}
+.github-connected strong,.github-connected small{display:block}
+.github-connected strong{font-size:12px}
+.github-connected small{margin-top:4px;color:#888;font-size:10px}
+.github-state-dot{width:8px;height:8px;border-radius:50%;background:#ddd;box-shadow:0 0 9px #aaa;animation:soft-pulse 2.4s ease-in-out infinite}
+.github-repo-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:22px 0 11px}
+.github-repo-heading h3{font-size:12px;margin:0}
+.github-not-connected,.github-loading{display:flex;flex-direction:column;align-items:center;gap:11px;padding:36px 15px;text-align:center;color:#888}
+.github-not-connected strong{font-size:13px;color:#ddd}
+.github-not-connected>span{max-width:420px;font-size:11px;line-height:1.7}
+.github-not-connected .primary-button{margin-top:5px;text-decoration:none}
+.github-empty{padding:15px}
+.loading-spinner{width:22px;height:22px;border:2px solid #444;border-top-color:#eee;border-radius:50%;animation:spin .8s linear infinite}
+.top-actions .top-github{padding:7px 10px}
+.upload-placeholder .secondary-button{margin-top:5px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+@media(max-width:760px){.github-page{padding:15px}.github-connected{align-items:flex-start;flex-wrap:wrap}.github-connected>div{flex-basis:calc(100% - 28px)}.github-repo-heading{align-items:flex-start}}
