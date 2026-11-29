@@ -299,6 +299,37 @@ function githubAuthorizedUser(request) {
   const user = readSession(request);
   return user && readAccessList().includes(user.id) ? user : null;
 }
+async function githubAccessToken(userId) {
+  const connections = readGitHubConnections();
+  const connection = connections[userId];
+  if (!connection) return null;
+  if (!connection.expiresAt || Date.parse(connection.expiresAt) > Date.now() + 60000) {
+    return decryptGitHubToken(connection.token);
+  }
+  if (!connection.refreshToken) throw new Error("GitHub access token expired; reconnect GitHub");
+  const response = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { "Accept": "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: required("GITHUB_APP_CLIENT_ID"),
+      client_secret: required("GITHUB_APP_CLIENT_SECRET"),
+      grant_type: "refresh_token",
+      refresh_token: decryptGitHubToken(connection.refreshToken),
+    }),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.access_token) throw new Error("GitHub access token refresh failed");
+  connection.token = encryptGitHubToken(data.access_token);
+  connection.refreshToken = data.refresh_token ? encryptGitHubToken(data.refresh_token) : connection.refreshToken;
+  connection.expiresAt = data.expires_in ? new Date(Date.now() + data.expires_in * 1000).toISOString() : null;
+  connection.refreshTokenExpiresAt = data.refresh_token_expires_in
+    ? new Date(Date.now() + data.refresh_token_expires_in * 1000).toISOString()
+    : connection.refreshTokenExpiresAt || null;
+  connections[userId] = connection;
+  writeGitHubConnections(connections);
+  return data.access_token;
+}
+
 
 async function handleGitHubCallback(url, request, response) {
   const cookies = parseCookies(request.headers.cookie);
@@ -331,7 +362,14 @@ async function handleGitHubCallback(url, request, response) {
   if (!profileResponse.ok) throw new Error("GitHub profile lookup failed");
   const profile = await profileResponse.json();
   const connections = readGitHubConnections();
-  connections[user.id] = { githubLogin: profile.login, token: encryptGitHubToken(tokenData.access_token), connectedAt: new Date().toISOString() };
+  connections[user.id] = {
+    githubLogin: profile.login,
+    token: encryptGitHubToken(tokenData.access_token),
+    refreshToken: tokenData.refresh_token ? encryptGitHubToken(tokenData.refresh_token) : null,
+    expiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000).toISOString() : null,
+    refreshTokenExpiresAt: tokenData.refresh_token_expires_in ? new Date(Date.now() + tokenData.refresh_token_expires_in * 1000).toISOString() : null,
+    connectedAt: new Date().toISOString(),
+  };
   writeGitHubConnections(connections);
   auditAction(user.id, null, "github.connect", { githubLogin: profile.login });
   response.writeHead(302, {
@@ -350,7 +388,7 @@ async function handleGitHubApi(request, response, user, url) {
   }
   if (request.method === "GET" && url.pathname === "/api/github/repos") {
     if (!connection) { sendJson(response, 409, { error: "GitHubアカウントを先に接続してください。" }); return; }
-    const token = decryptGitHubToken(connection.token);
+    const token = await githubAccessToken(user.id);
     const repoResponse = await fetch("https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member", {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "RailWayMK-Server" },
     });
@@ -697,7 +735,7 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
       sendJson(response, 409, { error: "GitHubアカウントを先に接続してください。" });
       return;
     }
-    const githubToken = decryptGitHubToken(githubConnection.token);
+    const githubToken = await githubAccessToken(user.id);
     const accessCheck = await fetch(`https://api.github.com/repos/${repo}`, {
       headers: { Authorization: `Bearer ${githubToken}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "RailWayMK-Server" },
     });
