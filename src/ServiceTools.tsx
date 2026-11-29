@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import { Activity, Clock3, GitBranch, Play, RotateCw, Square, TerminalSquare, Trash2, UploadCloud, Variable, RefreshCw } from "lucide-react";
 
 type ServiceRef = { id: string; name: string; type: "Website" | "Discord Bot" };
@@ -69,7 +70,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     }
   }
 
-  async function connectGitHub(event: React.FormEvent) {
+  async function connectGitHub(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
