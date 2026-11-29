@@ -5,6 +5,9 @@ type AdminData = {
   users: string[];
   services: { id: string; name: string; type: string; ownerId: string; createdAt: string }[];
   audit: { at: string; userId: string; serviceId: string | null; action: string; details?: Record<string, string> }[];
+  resourceUsage?: { ownerId: string; serviceCount: number; measuredCpuServices: number; measuredMemoryServices: number; cpuCores: number | null; memoryMB: number | null }[];
+  resourceUsageSampledServices?: number;
+  resourceUsageTotalServices?: number;
 };
 
 export default function AdminPanel({ notify }: { notify: (message: string) => void }) {
@@ -74,6 +77,11 @@ export default function AdminPanel({ notify }: { notify: (message: string) => vo
     <section className="panel admin-panel">
       <div className="panel-title"><div><h2>全サービス</h2><p>登録済みサービスの所有者一覧</p></div><Server size={19} /></div>
       <div className="tools-list">{data.services.map(service => <div className="tools-list-row" key={service.id}><div><strong>{service.name}</strong><small>{service.type} · owner {service.ownerId}</small><div className="tools-actions"><button className="secondary-button" onClick={() => void serviceAction(service.id, "stop")}>停止</button><button className="secondary-button" onClick={() => void serviceAction(service.id, "restart")}>再起動</button><button className="secondary-button" onClick={() => void serviceAction(service.id, "delete")}>削除</button></div></div><code>{service.id.slice(0, 8)}</code></div>)}{data.services.length === 0 && <p className="tools-muted">サービスはありません。</p>}</div>
+    </section>
+    <section className="panel admin-panel">
+      <div className="panel-title"><div><h2>利用者別リソース使用量</h2><p>Railwayの最新メトリクス合計・取得できたサービスのみ集計</p></div><Server size={19} /></div>
+      <div className="tools-list">{(data.resourceUsage || []).map(item => <div className="tools-list-row" key={item.ownerId}><div><strong>{item.ownerId}</strong><small>{item.serviceCount}サービス · CPU取得 {item.measuredCpuServices}件 · メモリ取得 {item.measuredMemoryServices}件</small><small>CPU合計: {item.cpuCores === null ? "未取得" : item.cpuCores.toFixed(3) + " vCPU"} · メモリ合計: {item.memoryMB === null ? "未取得" : item.memoryMB.toFixed(1) + " MB"}</small></div></div>)}{(data.resourceUsage || []).length === 0 && <p className="tools-muted">集計対象サービスはありません。</p>}</div>
+      {(data.resourceUsageSampledServices ?? 0) < (data.resourceUsageTotalServices ?? 0) && <p className="tools-note">サービス数が多いため、先頭100件のみ集計しています。</p>}
     </section>
     <section className="panel admin-panel">
       <div className="panel-title"><div><h2>操作履歴</h2><p>直近100件</p></div><History size={19} /></div>
