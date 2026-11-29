@@ -45,6 +45,21 @@ export default function AdminPanel({ notify }: { notify: (message: string) => vo
     }
   }
 
+
+  async function serviceAction(id: string, action: "stop" | "restart" | "delete") {
+    const message = action === "delete" ? "サービスとデプロイを完全に削除しますか？" : action === "stop" ? "このサービスを強制停止しますか？" : "このサービスを再起動しますか？";
+    if (!window.confirm(message)) return;
+    try {
+      const response = await fetch("/api/admin/services/" + id + "/" + action, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "管理操作に失敗しました。");
+      notify(action === "delete" ? "サービスを削除しました。" : action === "stop" ? "サービスを停止しました。" : "サービスを再起動しました。");
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "管理操作に失敗しました。");
+    }
+  }
+
   if (!data) return <section className="panel admin-panel"><h2>運営者向け管理</h2><p>{loading ? "読み込み中..." : "管理者権限がないか、管理情報を取得できませんでした。"}</p></section>;
 
   return <div className="admin-layout">
@@ -58,7 +73,7 @@ export default function AdminPanel({ notify }: { notify: (message: string) => vo
     </section>
     <section className="panel admin-panel">
       <div className="panel-title"><div><h2>全サービス</h2><p>登録済みサービスの所有者一覧</p></div><Server size={19} /></div>
-      <div className="tools-list">{data.services.map(service => <div className="tools-list-row" key={service.id}><div><strong>{service.name}</strong><small>{service.type} · owner {service.ownerId}</small></div><code>{service.id.slice(0, 8)}</code></div>)}{data.services.length === 0 && <p className="tools-muted">サービスはありません。</p>}</div>
+      <div className="tools-list">{data.services.map(service => <div className="tools-list-row" key={service.id}><div><strong>{service.name}</strong><small>{service.type} · owner {service.ownerId}</small><div className="tools-actions"><button className="secondary-button" onClick={() => void serviceAction(service.id, "stop")}>停止</button><button className="secondary-button" onClick={() => void serviceAction(service.id, "restart")}>再起動</button><button className="secondary-button" onClick={() => void serviceAction(service.id, "delete")}>削除</button></div></div><code>{service.id.slice(0, 8)}</code></div>)}{data.services.length === 0 && <p className="tools-muted">サービスはありません。</p>}</div>
     </section>
     <section className="panel admin-panel">
       <div className="panel-title"><div><h2>操作履歴</h2><p>直近100件</p></div><History size={19} /></div>
