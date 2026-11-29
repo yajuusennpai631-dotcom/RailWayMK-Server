@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import ServiceTools from "./ServiceTools";
 import AdminPanel from "./AdminPanel";
 import {
-  Activity, ArrowUpRight, Bot, Cpu, Globe2, GitBranch, HardDrive, LayoutDashboard,
+  Activity, ArrowUpRight, Bot, Cpu, FileText, Folder, Globe2, GitBranch, HardDrive, LayoutDashboard,
   Menu, Plus, Search, Server, Settings, ShieldCheck, TerminalSquare, UploadCloud, X, Users,
 } from "lucide-react";
 
@@ -272,7 +272,13 @@ function GitHubIntegration({ notify }: { notify: (message: string) => void }) {
   const [connected, setConnected] = useState(false);
   const [login, setLogin] = useState<string | null>(null);
   const [repositories, setRepositories] = useState<{ fullName: string; defaultBranch: string; private: boolean; htmlUrl: string }[]>([]);
+  const [selectedRepo, setSelectedRepo] = useState<{ fullName: string; defaultBranch: string } | null>(null);
+  const [branch, setBranch] = useState("");
+  const [currentPath, setCurrentPath] = useState("");
+  const [entries, setEntries] = useState<{ name: string; path: string; type: "dir" | "file"; size: number }[]>([]);
+  const [selectedFile, setSelectedFile] = useState<{ name: string; path: string; size: number; content: string; htmlUrl: string } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [browsing, setBrowsing] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -299,6 +305,49 @@ function GitHubIntegration({ notify }: { notify: (message: string) => void }) {
 
   useEffect(() => { void load(); }, []);
 
+  async function openRepository(repo: { fullName: string; defaultBranch: string }) {
+    setSelectedRepo(repo);
+    setBranch(repo.defaultBranch);
+    setCurrentPath("");
+    setSelectedFile(null);
+    await loadDirectory(repo.fullName, "", repo.defaultBranch);
+  }
+
+  async function loadDirectory(repo = selectedRepo?.fullName, path = currentPath, ref = branch) {
+    if (!repo) return;
+    setBrowsing(true);
+    setSelectedFile(null);
+    try {
+      const params = new URLSearchParams({ repo, path, ref });
+      const response = await fetch("/api/github/tree?" + params.toString());
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "フォルダを読み込めませんでした。");
+      setEntries(data.entries || []);
+      setCurrentPath(path);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "フォルダを読み込めませんでした。");
+    } finally {
+      setBrowsing(false);
+    }
+  }
+
+  async function openFile(entry: { name: string; path: string }) {
+    if (!selectedRepo) return;
+    setBrowsing(true);
+    setSelectedFile(null);
+    try {
+      const params = new URLSearchParams({ repo: selectedRepo.fullName, path: entry.path, ref: branch });
+      const response = await fetch("/api/github/file?" + params.toString());
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "ファイルを読み込めませんでした。");
+      setSelectedFile(data);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "ファイルを読み込めませんでした。");
+    } finally {
+      setBrowsing(false);
+    }
+  }
+
   async function disconnect() {
     if (!window.confirm("GitHub連携を解除しますか？")) return;
     setBusy(true);
@@ -309,6 +358,9 @@ function GitHubIntegration({ notify }: { notify: (message: string) => void }) {
       setConnected(false);
       setLogin(null);
       setRepositories([]);
+      setSelectedRepo(null);
+      setEntries([]);
+      setSelectedFile(null);
       notify("GitHub連携を解除しました。");
     } catch (error) {
       notify(error instanceof Error ? error.message : "GitHub連携を解除できませんでした。");
@@ -317,15 +369,38 @@ function GitHubIntegration({ notify }: { notify: (message: string) => void }) {
     }
   }
 
+  function parentDirectory() {
+    const parent = currentPath.split("/").slice(0, -1).join("/");
+    void loadDirectory(selectedRepo?.fullName, parent, branch);
+  }
+
   return <section className="panel github-page">
-    <div className="panel-title"><div><h2>GitHubアカウント</h2><p>リポジトリをサービスのデプロイ元として利用します。</p></div><GitBranch size={20} /></div>
+    <div className="panel-title"><div><h2>GitHubアカウント</h2><p>接続済みリポジトリのファイルをブラウザで閲覧します。</p></div><GitBranch size={20} /></div>
     {loading ? <div className="github-loading"><span className="loading-spinner" /> 接続状態を確認しています...</div> : connected ? <>
       <div className="github-connected"><span className="github-state-dot" /><div><strong>接続済み: {login || "GitHubアカウント"}</strong><small>GitHub OAuth認証が完了しています。</small></div><button className="secondary-button" disabled={busy} onClick={() => void disconnect()}>連携解除</button></div>
       <div className="github-repo-heading"><h3>アクセス可能なリポジトリ</h3><button className="secondary-button" onClick={() => void load()}>一覧を更新</button></div>
-      <div className="tools-list">{repositories.map(repo => <div className="tools-list-row" key={repo.fullName}><div><strong>{repo.fullName}</strong><small>{repo.private ? "Private" : "Public"} · default branch: {repo.defaultBranch}</small></div><a href={repo.htmlUrl} target="_blank" rel="noreferrer" className="text-button">GitHubで開く <ArrowUpRight size={14} /></a></div>)}{repositories.length === 0 && <p className="tools-muted github-empty">アクセス可能なリポジトリがありません。</p>}</div>
-    </> : <div className="github-not-connected"><GitBranch size={30} /><strong>GitHubアカウントは未接続です</strong><span>先にアカウントを接続すると、各サービスのGitHubタブからリポジトリを選択できます。</span><a className="primary-button" href="/auth/github/login"><GitBranch size={15} /> GitHubアカウントを接続</a></div>}
-    <div className="notice-box"><ShieldCheck size={17} /><span>GitHub OAuthは利用者のリポジトリアクセス確認に使用します。Railway側に接続済みのGitHubアカウントにも、対象リポジトリへのアクセス許可が必要です。</span></div>
+      <div className="tools-list">{repositories.map(repo => <div className="tools-list-row" key={repo.fullName}><div><strong>{repo.fullName}</strong><small>{repo.private ? "Private" : "Public"} · default branch: {repo.defaultBranch}</small></div><div className="github-repo-actions"><a href={repo.htmlUrl} target="_blank" rel="noreferrer" className="text-button">GitHubで開く <ArrowUpRight size={14} /></a><button className="secondary-button" onClick={() => void openRepository(repo)}>ファイルを閲覧</button></div></div>)}{repositories.length === 0 && <p className="tools-muted github-empty">アクセス可能なリポジトリがありません。</p>}</div>
+      {selectedRepo && <section className="github-browser">
+        <div className="github-browser-head"><div><h3>{selectedRepo.fullName}</h3><p>ブランチとフォルダを選択してファイルを開けます。</p></div><button className="secondary-button" onClick={() => { setSelectedRepo(null); setEntries([]); setSelectedFile(null); }}>閉じる</button></div>
+        <div className="github-browser-controls"><label>ブランチ<input value={branch} onChange={event => setBranch(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void loadDirectory(selectedRepo.fullName, "", branch); }} /></label><button className="secondary-button" disabled={browsing || !branch.trim()} onClick={() => void loadDirectory(selectedRepo.fullName, "", branch)}>ブランチを読み込む</button></div>
+        <div className="github-pathbar"><span>{selectedRepo.fullName}/{currentPath}</span><button className="secondary-button" disabled={!currentPath || browsing} onClick={parentDirectory}>上のフォルダへ</button><button className="secondary-button" disabled={browsing} onClick={() => void loadDirectory()}>更新</button></div>
+        {browsing ? <div className="github-loading"><span className="loading-spinner" /> GitHubから読み込んでいます...</div> : <div className="github-browser-layout">
+          <div className="github-file-list">{entries.map(entry => <button key={entry.path} className={"github-file-row" + (selectedFile?.path === entry.path ? " active" : "")} onClick={() => entry.type === "dir" ? void loadDirectory(selectedRepo.fullName, entry.path, branch) : void openFile(entry)}>
+            {entry.type === "dir" ? <Folder size={16} /> : <FileText size={16} />}<span>{entry.name}</span><small>{entry.type === "dir" ? "フォルダ" : formatBytes(entry.size)}</small>
+          </button>)}{entries.length === 0 && <p className="tools-muted github-empty">このフォルダは空です。</p>}</div>
+          <div className="github-file-preview">{selectedFile ? <><div className="github-file-preview-head"><div><strong>{selectedFile.name}</strong><small>{selectedFile.path} · {formatBytes(selectedFile.size)}</small></div><a href={selectedFile.htmlUrl} target="_blank" rel="noreferrer" className="text-button">GitHubで開く <ArrowUpRight size={14} /></a></div><pre>{selectedFile.content}</pre></> : <div className="github-preview-empty"><FileText size={25} /><span>一覧からテキストファイルを選択してください。</span></div>}</div>
+        </div>}
+      </section>}
+    </> : <div className="github-not-connected"><GitBranch size={30} /><strong>GitHubアカウントは未接続です</strong><span>先にアカウントを接続すると、リポジトリのファイルを閲覧できます。</span><a className="primary-button" href="/auth/github/login"><GitBranch size={15} /> GitHubアカウントを接続</a></div>}
+    <div className="notice-box"><ShieldCheck size={17} /><span>GitHub OAuthで許可されたリポジトリのみ閲覧できます。読み込みはサーバー経由で行い、アクセストークンはブラウザへ送信しません。ファイル表示は1 MB以下のテキストファイルに対応しています。</span></div>
   </section>;
+}
+
+function formatBytes(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
 
 function Metric({ icon: Icon, label, value, sub }: { icon: typeof Cpu; label: string; value: string; sub: string }) {
