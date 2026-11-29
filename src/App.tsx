@@ -3,11 +3,11 @@ import type { FormEvent } from "react";
 import ServiceTools from "./ServiceTools";
 import AdminPanel from "./AdminPanel";
 import {
-  Activity, ArrowUpRight, Bot, Cpu, Globe2, HardDrive, LayoutDashboard,
+  Activity, ArrowUpRight, Bot, Cpu, Globe2, GitBranch, HardDrive, LayoutDashboard,
   Menu, Plus, Search, Server, Settings, ShieldCheck, TerminalSquare, UploadCloud, X, Users,
 } from "lucide-react";
 
-type Page = "overview" | "projects" | "create" | "logs" | "settings" | "admin";
+type Page = "overview" | "projects" | "create" | "logs" | "settings" | "admin" | "github";
 type ServiceStatus = "Online" | "Stopped" | "Warning" | "Unknown" | "Not deployed";
 type Service = {
   id: string;
@@ -26,13 +26,14 @@ const navigation: { id: Page; label: string; icon: typeof LayoutDashboard }[] = 
   { id: "overview", label: "概要", icon: LayoutDashboard },
   { id: "projects", label: "サービス", icon: Server },
   { id: "create", label: "新規作成", icon: Plus },
+  { id: "github", label: "GitHub連携", icon: GitBranch },
   { id: "logs", label: "ログ", icon: TerminalSquare },
   { id: "settings", label: "設定", icon: Settings },
   { id: "admin", label: "運営者管理", icon: Users },
 ];
 
 function Status({ status }: { status: ServiceStatus }) {
-  return <span className={`status status-${status.toLowerCase().replace(/ /g, "-")}`}><span />{status}</span>;
+  return <span className={"status status-" + status.toLowerCase().replace(/ /g, "-")}><span />{status}</span>;
 }
 
 export default function App() {
@@ -82,7 +83,8 @@ export default function App() {
   const activeService = services.find((service) => service.id === selected);
   const online = services.filter((service) => service.status === "Online").length;
   const pageTitle = activeService?.name ?? ({
-    overview: "概要", projects: "サービス", create: "新規作成", logs: "ログ", settings: "設定", admin: "運営者管理",
+    overview: "概要", projects: "サービス", create: "新規作成", logs: "ログ",
+    settings: "設定", admin: "運営者管理", github: "GitHub連携",
   } satisfies Record<Page, string>)[page];
 
   function go(next: Page) {
@@ -92,7 +94,7 @@ export default function App() {
   }
 
   async function deleteService(service: Service) {
-    if (!window.confirm(`「${service.name}」を削除しますか？Railway上のサービスとデプロイも削除されます。`)) return;
+    if (!window.confirm("「" + service.name + "」を削除しますか？Railway上のサービスとデプロイも削除されます。")) return;
     try {
       const response = await fetch("/api/services", {
         method: "DELETE",
@@ -124,7 +126,7 @@ export default function App() {
       setNewName("");
       await loadServices();
       setPage("projects");
-      notify("共有Railwayプロジェクトに空のサービスを作成しました。ソース接続とデプロイはまだ未実装です。");
+      notify("空のサービスを作成しました。ソースコードはサービス詳細のGitHubタブから接続してください。");
     } catch (error) {
       notify(error instanceof Error ? error.message : "サービスを作成できませんでした。");
     } finally {
@@ -135,7 +137,7 @@ export default function App() {
   return (
     <div className="app-shell">
       {mobileOpen && <button className="mobile-scrim" aria-label="メニューを閉じる" onClick={() => setMobileOpen(false)} />}
-      <aside className={`sidebar ${mobileOpen ? "sidebar-open" : ""}`}>
+      <aside className={"sidebar " + (mobileOpen ? "sidebar-open" : "")}>
         <div className="brand">
           <div className="brand-mark"><span>R</span></div>
           <div><strong>RailWayMK</strong><small>HOSTING CONTROL</small></div>
@@ -147,18 +149,18 @@ export default function App() {
         </div>
         <div className="nav-section">
           <p>WORKSPACE</p>
-          {navigation.slice(0, 3).map((item) => {
+          {navigation.slice(0, 4).map((item) => {
             const Icon = item.icon;
-            return <button key={item.id} className={`nav-item ${page === item.id && !activeService ? "active" : ""}`} onClick={() => go(item.id)}>
+            return <button key={item.id} className={"nav-item " + (page === item.id && !activeService ? "active" : "")} onClick={() => go(item.id)}>
               <Icon size={17} /><span>{item.label}</span>{item.id === "projects" && <span className="nav-count">{services.length}</span>}
             </button>;
           })}
         </div>
         <div className="nav-section">
           <p>MANAGEMENT</p>
-          {navigation.slice(3).map((item) => {
+          {navigation.slice(4).map((item) => {
             const Icon = item.icon;
-            return <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => go(item.id)}><Icon size={17} /><span>{item.label}</span></button>;
+            return <button key={item.id} className={"nav-item " + (page === item.id ? "active" : "")} onClick={() => go(item.id)}><Icon size={17} /><span>{item.label}</span></button>;
           })}
         </div>
         <div className="sidebar-bottom">
@@ -172,7 +174,10 @@ export default function App() {
             <button className="icon-button menu-toggle" onClick={() => setMobileOpen(true)} aria-label="メニュー"><Menu size={19} /></button>
             <span>Shared Project</span><span className="crumb-slash">/</span><strong>{pageTitle}</strong>
           </div>
-          <div className="top-actions"><span className="demo-pill"><span /> SHARED PROJECT</span></div>
+          <div className="top-actions">
+            <button className="secondary-button top-github" onClick={() => go("github")}><GitBranch size={14} /> GitHub連携</button>
+            <span className="demo-pill"><span /> SHARED PROJECT</span>
+          </div>
         </header>
 
         <div className="content">
@@ -185,8 +190,8 @@ export default function App() {
             <section className="panel service-detail">
               <div className="detail-head"><div><div className="eyebrow">SERVICE DETAIL</div><h2>{activeService.name}</h2><p>{activeService.runtime} · {activeService.type}</p></div><Status status={activeService.status} /></div>
               <div className="detail-grid">
-                <Metric icon={Cpu} label="CPU使用率" value={activeService.cpu === null ? "—" : `${activeService.cpu}%`} sub="上限目標 0.25 vCPU" />
-                <Metric icon={Activity} label="メモリ使用量" value={activeService.memory === null ? "—" : `${activeService.memory} MB`} sub="上限目標 256 MB" />
+                <Metric icon={Cpu} label="CPU使用率" value={activeService.cpu === null ? "—" : activeService.cpu + "%"} sub="上限目標 0.25 vCPU" />
+                <Metric icon={Activity} label="メモリ使用量" value={activeService.memory === null ? "—" : activeService.memory + " MB"} sub="上限目標 256 MB" />
                 <Metric icon={HardDrive} label="作成日時" value={activeService.updated} sub="Railwayサービス" />
               </div>
               <div className="notice-box"><ShieldCheck size={17} /><span>このサービスは共有プロジェクト内であなたのDiscord IDに紐付いています。操作は所有者確認を通じて実行されます。</span></div>
@@ -197,8 +202,8 @@ export default function App() {
           ) : page === "overview" ? (
             <>
               <div className="stats-grid">
-                <StatCard label="登録サービス" value={String(services.length)} suffix={`/ ${quota.totalLimit}`} icon={Server} detail="あなたが所有するサービス" />
-                <StatCard label="稼働中サービス" value={String(online)} suffix={`/ ${services.length}`} icon={Activity} detail="Railway状態取得は未接続" />
+                <StatCard label="登録サービス" value={String(services.length)} suffix={"/ " + quota.totalLimit} icon={Server} detail="あなたが所有するサービス" />
+                <StatCard label="稼働中サービス" value={String(online)} suffix={"/ " + services.length} icon={Activity} detail="Railway状態取得は未接続" />
                 <StatCard label="メモリ使用量" value="—" suffix="" icon={HardDrive} detail="実測メトリクス未取得" />
                 <StatCard label="CPU使用率" value="—" suffix="" icon={Cpu} detail="実測メトリクス未取得" />
               </div>
@@ -230,10 +235,12 @@ export default function App() {
                 <label>サービス名<input required maxLength={48} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="例：My Discord Bot" /></label>
                 <label>サービスの種類<select value={newType} onChange={(event) => setNewType(event.target.value as "Website" | "Discord Bot")}><option value="Website">Webサイト / Webアプリ</option><option value="Discord Bot">Discord Bot</option></select></label>
                 <div className="notice-box"><ShieldCheck size={17} /><span>Webサイト {quota.website}/{quota.websiteLimit}、Bot {quota.bot}/{quota.botLimit}、合計 {services.length}/{quota.totalLimit}。利用者ごとに上限を強制します。</span></div>
-                <div className="upload-placeholder"><UploadCloud size={25} /><strong>プロジェクトファイル</strong><span>ZIPアップロード・デプロイは未実装です。</span><small>作成時点では空のRailwayサービスを登録します。</small></div>
+                <div className="upload-placeholder"><UploadCloud size={25} /><strong>ソースコードの登録</strong><span>ブラウザからのZIP直接デプロイは未対応です。</span><small>GitHubリポジトリを接続してデプロイできます。</small><button type="button" className="secondary-button" onClick={() => go("github")}><GitBranch size={14} /> GitHub連携を開く</button></div>
                 <div className="form-footer"><span>Projectは増やさず、Serviceだけを追加します。</span><button className="primary-button" type="submit" disabled={creating || services.length >= quota.totalLimit}><Plus size={16} /> {creating ? "作成中..." : "サービスを作成"}</button></div>
               </form>
             </section>
+          ) : page === "github" ? (
+            <GitHubIntegration notify={notify} />
           ) : page === "logs" ? (
             <section className="panel logs-panel"><div className="panel-title"><div><h2>イベントログ</h2><p>操作履歴・デプロイログ</p></div></div><div className="log-empty">ログは各サービスの詳細画面から確認できます。サービスを選択し、「ログ」タブを開いてください。<button className="secondary-button" onClick={() => go("projects")}>サービス一覧を開く</button></div></section>
           ) : page === "admin" ? (
@@ -261,6 +268,66 @@ export default function App() {
   );
 }
 
+function GitHubIntegration({ notify }: { notify: (message: string) => void }) {
+  const [connected, setConnected] = useState(false);
+  const [login, setLogin] = useState<string | null>(null);
+  const [repositories, setRepositories] = useState<{ fullName: string; defaultBranch: string; private: boolean; htmlUrl: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      const statusResponse = await fetch("/api/github/status");
+      const status = await statusResponse.json();
+      if (!statusResponse.ok) throw new Error(status.error || "GitHub接続状態を取得できませんでした。");
+      setConnected(Boolean(status.connected));
+      setLogin(status.githubLogin || null);
+      if (status.connected) {
+        const repoResponse = await fetch("/api/github/repos");
+        const data = await repoResponse.json();
+        if (!repoResponse.ok) throw new Error(data.error || "リポジトリ一覧を取得できませんでした。");
+        setRepositories(data.repositories || []);
+      } else {
+        setRepositories([]);
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "GitHub接続状態を取得できませんでした。");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { void load(); }, []);
+
+  async function disconnect() {
+    if (!window.confirm("GitHub連携を解除しますか？")) return;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/github/connection", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "GitHub連携を解除できませんでした。");
+      setConnected(false);
+      setLogin(null);
+      setRepositories([]);
+      notify("GitHub連携を解除しました。");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "GitHub連携を解除できませんでした。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="panel github-page">
+    <div className="panel-title"><div><h2>GitHubアカウント</h2><p>リポジトリをサービスのデプロイ元として利用します。</p></div><GitBranch size={20} /></div>
+    {loading ? <div className="github-loading"><span className="loading-spinner" /> 接続状態を確認しています...</div> : connected ? <>
+      <div className="github-connected"><span className="github-state-dot" /><div><strong>接続済み: {login || "GitHubアカウント"}</strong><small>GitHub OAuth認証が完了しています。</small></div><button className="secondary-button" disabled={busy} onClick={() => void disconnect()}>連携解除</button></div>
+      <div className="github-repo-heading"><h3>アクセス可能なリポジトリ</h3><button className="secondary-button" onClick={() => void load()}>一覧を更新</button></div>
+      <div className="tools-list">{repositories.map(repo => <div className="tools-list-row" key={repo.fullName}><div><strong>{repo.fullName}</strong><small>{repo.private ? "Private" : "Public"} · default branch: {repo.defaultBranch}</small></div><a href={repo.htmlUrl} target="_blank" rel="noreferrer" className="text-button">GitHubで開く <ArrowUpRight size={14} /></a></div>)}{repositories.length === 0 && <p className="tools-muted github-empty">アクセス可能なリポジトリがありません。</p>}</div>
+    </> : <div className="github-not-connected"><GitBranch size={30} /><strong>GitHubアカウントは未接続です</strong><span>先にアカウントを接続すると、各サービスのGitHubタブからリポジトリを選択できます。</span><a className="primary-button" href="/auth/github/login"><GitBranch size={15} /> GitHubアカウントを接続</a></div>}
+    <div className="notice-box"><ShieldCheck size={17} /><span>GitHub OAuthは利用者のリポジトリアクセス確認に使用します。Railway側に接続済みのGitHubアカウントにも、対象リポジトリへのアクセス許可が必要です。</span></div>
+  </section>;
+}
+
 function Metric({ icon: Icon, label, value, sub }: { icon: typeof Cpu; label: string; value: string; sub: string }) {
   return <div className="metric-card"><div><span>{label}</span><Icon size={16} /></div><strong>{value}</strong><small>{sub}</small></div>;
 }
@@ -273,7 +340,7 @@ function ServiceTable({ services, onSelect }: { services: Service[]; onSelect: (
   return <div className="panel table-panel"><div className="table-wrap"><table><thead><tr><th>サービス</th><th>ステータス</th><th>CPU</th><th>メモリ</th><th>作成日時</th><th /></tr></thead><tbody>{services.map((service) => (
     <tr key={service.id} onClick={() => onSelect(service.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter") onSelect(service.id); }}>
       <td><div className="service-name"><span className="service-icon">{service.type === "Website" ? <Globe2 size={17} /> : <Bot size={17} />}</span><div><strong>{service.name}</strong><small>{service.runtime} · {service.type}</small></div></div></td>
-      <td><Status status={service.status} /></td><td className="numeric">{service.cpu === null ? "—" : `${service.cpu}%`}</td><td className="numeric">{service.memory === null ? "—" : `${service.memory} MB`}</td><td className="muted-cell">{service.updated}</td><td><span className="row-action"><ArrowUpRight size={16} /></span></td>
+      <td><Status status={service.status} /></td><td className="numeric">{service.cpu === null ? "—" : service.cpu + "%"}</td><td className="numeric">{service.memory === null ? "—" : service.memory + " MB"}</td><td className="muted-cell">{service.updated}</td><td><span className="row-action"><ArrowUpRight size={16} /></span></td>
     </tr>
   ))}</tbody></table></div></div>;
 }
