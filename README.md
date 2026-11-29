@@ -49,20 +49,21 @@ The allowlist and service ownership registry are stored under `DATA_DIR` on the 
 
 - Discord OAuth2 allowlist login and owner-scoped service access.
 - Service creation, listing, rename and owner-only deletion.
+- Railway-generated and custom domain management, including DNS verification details.
 - GitHub repository and branch connection through Railway; Railway handles push-triggered auto deploys.
 - Manual deploy, redeploy, restart and stop actions.
 - Deployment history and latest build/runtime logs.
 - CPU and memory metric reads for the previous hour.
 - Service-scoped environment variable upsert and delete. Values are never returned to the browser; only variable names are listed.
 - Persistent audit events for service actions and variable changes.
-- Optional web admin panel controlled by `ADMIN_DISCORD_IDS`, with allowlist management, service inventory and recent audit history.
+- Optional web admin panel controlled by `ADMIN_DISCORD_IDS`, with allowlist management, service inventory, recent audit history, and force stop/restart/delete controls.
 - Monochrome responsive dashboard.
 
 ## Remaining limitations
 
 - ZIP upload and direct ZIP deployment are not implemented. The current deployment path is GitHub-connected repositories.
 - CPU/memory values are monitored and displayed, but the 256 MB / 0.25 vCPU policy is not yet enforced by a background worker. Automatic warning and stop are not enabled.
-- Custom domain management, historical metric charts, log streaming, rollback UI and admin force-stop/delete controls remain future work.
+- Historical metric charts, log streaming, and rollback UI remain future work.
 - The admin panel is hidden by server-side authorization unless the signed-in Discord ID appears in `ADMIN_DISCORD_IDS`.
 - Service variables can contain secrets. Their values are sent only to Railway and are never logged or returned to the client.
 
