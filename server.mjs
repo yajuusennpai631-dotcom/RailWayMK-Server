@@ -406,6 +406,53 @@ async function handleGitHubApi(request, response, user, url) {
     })) });
     return;
   }
+  if (request.method === "GET" && ["/api/github/tree", "/api/github/file"].includes(url.pathname)) {
+    if (!connection) { sendJson(response, 409, { error: "GitHubアカウントを先に接続してください。" }); return; }
+    const repo = url.searchParams.get("repo") || "";
+    const path = url.searchParams.get("path") || "";
+    const ref = url.searchParams.get("ref") || "";
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.length > 200
+      || path.length > 1024 || path.startsWith("/") || path.split("/").some(part => part === "." || part === "..")
+      || /[\\\\\0]/.test(path) || ref.length > 255 || /[\r\n\0]/.test(ref)) {
+      sendJson(response, 400, { error: "リポジトリ、パス、またはブランチの指定が不正です。" });
+      return;
+    }
+    const token = await githubAccessToken(user.id);
+    const apiPath = path ? path.split("/").map(encodeURIComponent).join("/") : "";
+    const endpoint = `https://api.github.com/repos/${repo}/contents${apiPath ? `/${apiPath}` : ""}`;
+    const apiUrl = new URL(endpoint);
+    if (ref) apiUrl.searchParams.set("ref", ref);
+    const githubResponse = await fetch(apiUrl, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "RailWayMK-Server" },
+    });
+    if (!githubResponse.ok) {
+      const status = githubResponse.status === 404 ? 404 : githubResponse.status === 403 || githubResponse.status === 429 ? 403 : 502;
+      sendJson(response, status, { error: githubResponse.status === 404 ? "指定したパスまたはブランチが見つかりません。" : githubResponse.status === 403 || githubResponse.status === 429 ? "GitHub APIの利用制限、またはリポジトリ権限を確認してください。" : "GitHubからファイル情報を取得できませんでした。" });
+      return;
+    }
+    const content = await githubResponse.json();
+    if (url.pathname === "/api/github/tree") {
+      if (!Array.isArray(content)) {
+        sendJson(response, 400, { error: "指定したパスはフォルダではありません。" });
+        return;
+      }
+      sendJson(response, 200, { entries: content.filter(item => item.type === "dir" || item.type === "file").map(item => ({
+        name: item.name, path: item.path, type: item.type, size: item.size,
+      })) });
+      return;
+    }
+    if (Array.isArray(content) || content.type !== "file" || content.encoding !== "base64" || typeof content.content !== "string") {
+      sendJson(response, 415, { error: "このファイル形式またはサイズはブラウザ表示に対応していません。テキストファイル（1 MB以下）を選択してください。" });
+      return;
+    }
+    const decoded = Buffer.from(content.content.replace(/\s/g, ""), "base64");
+    if (decoded.length > 1024 * 1024 || decoded.includes(0)) {
+      sendJson(response, 415, { error: "このファイルはテキスト表示に対応していません（1 MB以下のテキストファイルのみ）。" });
+      return;
+    }
+    sendJson(response, 200, { name: content.name, path: content.path, size: decoded.length, content: decoded.toString("utf8"), htmlUrl: content.html_url });
+    return;
+  }
   if (request.method === "DELETE" && url.pathname === "/api/github/connection") {
     delete connections[user.id];
     writeGitHubConnections(connections);
