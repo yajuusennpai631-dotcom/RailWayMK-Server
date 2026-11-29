@@ -246,7 +246,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
           <input key={zipInputKey} type="file" accept=".zip,application/zip" onChange={event => setZipFile(event.target.files?.[0] || null)} />
         </label>
         <div className="zip-upload-footer"><span>{zipFile ? `${zipFile.name} · ${(zipFile.size / 1024 / 1024).toFixed(1)} MB` : "ZIPファイルが選択されていません。"}</span><button type="button" className="primary-button" disabled={!zipFile || busy || uploading} onClick={() => void uploadZip()}>{uploading ? "アップロード中..." : "アップロードしてデプロイ"}</button></div>
-        <p className="tools-note">ZIP内のパストラバーサル・リンク・過大な展開サイズを検査します。ソースコード内にAPIキーやパスワードを含めないでください。</p>
+        <p className="tools-note">ZIP内のパストラバーサル・リンク・過大な展開サイズを検査します。ソースコード内にAPIキーやパスワードを含めないでください。</p><p className="tools-note">共有Railwayプロジェクト内で実行されます。Private Networkingによるサービス間の完全な分離は保証されないため、信頼できるコードのみをアップロードしてください。</p>
       </section>
       <h4>デプロイ履歴</h4>
       <div className="tools-list">{deployments.map(item => <div className="tools-list-row" key={item.id}><div><strong>{item.status}</strong><small>{new Date(item.createdAt).toLocaleString("ja-JP")} · {item.meta?.branch || "branch unknown"}</small>{item.meta?.commitMessage && <small>{item.meta.commitMessage}</small>}</div><code>{item.id.slice(0, 8)}</code></div>)}{deployments.length === 0 && <p className="tools-muted">デプロイ履歴はありません。</p>}</div>
