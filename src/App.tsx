@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import {
-  Activity, ArrowDownToLine, ArrowUpRight, Bot, Check, ChevronDown, CircleHelp,
+  Activity, ArrowUpRight, Bot, Check, ChevronDown, CircleHelp,
   Clock3, Cpu, Database, FileText, Globe2, HardDrive, LayoutDashboard, LifeBuoy,
   Menu, MoreHorizontal, Plus, RefreshCw, Search, Server, Settings, ShieldCheck,
   TerminalSquare, UploadCloud, X, Zap
@@ -70,7 +71,7 @@ function App() {
     notify("表示用データを更新しました。Railwayへの操作はまだ接続されていません。");
   }
 
-  function createService(event: React.FormEvent<HTMLFormElement>) {
+  function createService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!newName.trim()) return;
     setServices((current) => [...current, {
