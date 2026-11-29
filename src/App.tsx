@@ -29,7 +29,7 @@ const navigation: { id: Page; label: string; icon: typeof LayoutDashboard }[] = 
 ];
 
 function Status({ status }: { status: ServiceStatus }) {
-  return <span className={`status status-${status.toLowerCase().replaceAll(" ", "-")}`}><span />{status}</span>;
+  return <span className={`status status-${status.toLowerCase().replace(/ /g, "-")}`}><span />{status}</span>;
 }
 
 export default function App() {
