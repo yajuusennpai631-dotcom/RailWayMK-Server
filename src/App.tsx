@@ -235,7 +235,7 @@ export default function App() {
                 <label>サービス名<input required maxLength={48} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="例：My Discord Bot" /></label>
                 <label>サービスの種類<select value={newType} onChange={(event) => setNewType(event.target.value as "Website" | "Discord Bot")}><option value="Website">Webサイト / Webアプリ</option><option value="Discord Bot">Discord Bot</option></select></label>
                 <div className="notice-box"><ShieldCheck size={17} /><span>Webサイト {quota.website}/{quota.websiteLimit}、Bot {quota.bot}/{quota.botLimit}、合計 {services.length}/{quota.totalLimit}。利用者ごとに上限を強制します。</span></div>
-                <div className="upload-placeholder"><UploadCloud size={25} /><strong>ソースコードの登録</strong><span>ブラウザからのZIP直接デプロイは未対応です。</span><small>GitHubリポジトリを接続してデプロイできます。</small><button type="button" className="secondary-button" onClick={() => go("github")}><GitBranch size={14} /> GitHub連携を開く</button></div>
+                <div className="upload-placeholder"><UploadCloud size={25} /><strong>ソースコードの登録</strong><span>サービス作成後、詳細画面の「デプロイ」タブからZIPを直接アップロードできます。</span><small>GitHubリポジトリを接続して自動デプロイする方法も利用できます。</small><button type="button" className="secondary-button" onClick={() => go("github")}><GitBranch size={14} /> GitHub連携を開く</button></div>
                 <div className="form-footer"><span>Projectは増やさず、Serviceだけを追加します。</span><button className="primary-button" type="submit" disabled={creating || services.length >= quota.totalLimit}><Plus size={16} /> {creating ? "作成中..." : "サービスを作成"}</button></div>
               </form>
             </section>
