@@ -421,7 +421,7 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
       sendJson(response, 201, { kind: "service", domain: data.serviceDomainCreate });
       return;
     }
-    if (domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domain)) {
+    if (domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
       sendJson(response, 400, { error: "有効なドメイン名を入力してください。" });
       return;
     }
