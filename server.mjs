@@ -653,12 +653,32 @@ async function handle(request, response) {
       sendJson(response, 403, { error: "管理者権限がありません。" });
       return;
     }
+    if (request.method === "POST" || request.method === "DELETE") {
+      const body = JSON.parse(await readBody(request));
+      const id = typeof body.discordId === "string" ? body.discordId.trim() : "";
+      if (!/^\\d{17,20}$/.test(id)) {
+        sendJson(response, 400, { error: "DiscordユーザーIDが不正です。" });
+        return;
+      }
+      const users = readAccessList();
+      const next = request.method === "POST"
+        ? [...new Set([...users, id])]
+        : users.filter(value => value !== id);
+      writeAccessList(next);
+      auditAction(user.id, null, request.method === "POST" ? "access.add" : "access.remove", { targetUserId: id });
+      sendJson(response, 200, { changed: id, users: next });
+      return;
+    }
+    if (request.method !== "GET") {
+      response.writeHead(405, { Allow: "GET, POST, DELETE" }).end();
+      return;
+    }
     const store = readPlatformStore();
     sendJson(response, 200, {
       users: readAccessList(),
       services: store.services.map(({ id, name, type, ownerId, createdAt }) => ({ id, name, type, ownerId, createdAt })),
       audit: existsSync(join(dataDir, "platform-audit.jsonl"))
-        ? readFileSync(join(dataDir, "platform-audit.jsonl"), "utf8").trim().split("\n").filter(Boolean).slice(-100).reverse().map(line => {
+        ? readFileSync(join(dataDir, "platform-audit.jsonl"), "utf8").trim().split("\\n").filter(Boolean).slice(-100).reverse().map(line => {
           try { return JSON.parse(line); } catch { return null; }
         }).filter(Boolean)
         : [],
