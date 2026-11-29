@@ -598,7 +598,7 @@ async function monitorHealthChecks() {
   if (healthMonitorRunning) return;
   healthMonitorRunning = true;
   try {
-    const services = readPlatformStore().services;
+    const services = readPlatformStore().services.slice(0, 100);
     for (const service of services) {
       try {
         const health = await probeServiceHealth(service.id);
@@ -883,7 +883,8 @@ async function deployTemplate(request, response, user, serviceId, projectId, env
   if (!origin || !host || new URL(origin).host !== host) { sendJson(response, 403, { error: "不正なテンプレートデプロイ要求です。" }); return; }
   const body = JSON.parse(await readBody(request, 4096));
   const templates = {"node-web":{"files":{"package.json":"{\n  \"name\": \"railwaymk-node-web\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\"\n  }\n}\n","index.js":"import { createServer } from \"node:http\";\nconst port = Number(process.env.PORT || 3000);\ncreateServer((request, response) => {\n  response.writeHead(200, { \"Content-Type\": \"text/html; charset=utf-8\" });\n  response.end(\"<!doctype html><html lang=\\\"ja\\\"><meta charset=\\\"utf-8\\\"><meta name=\\\"viewport\\\" content=\\\"width=device-width,initial-scale=1\\\"><title>RailWayMK</title><main><h1>Node.js Web</h1><p>RailWayMK Server template is running.</p></main></html>\");\n}).listen(port, \"0.0.0.0\");\n"}},"node-bot":{"files":{"package.json":"{\n  \"name\": \"railwaymk-discord-bot\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\"\n  },\n  \"dependencies\": {\n    \"discord.js\": \"^14.16.3\"\n  }\n}\n","index.js":"import { Client, GatewayIntentBits, Events } from \"discord.js\";\nconst token = process.env.DISCORD_BOT_TOKEN;\nif (!token) throw new Error(\"DISCORD_BOT_TOKEN is required\");\nconst client = new Client({ intents: [GatewayIntentBits.Guilds] });\nclient.once(Events.ClientReady, ready => console.log(\"Logged in as \" + ready.user.tag));\nclient.login(token);\n"}},"python-bot":{"files":{"requirements.txt":"discord.py>=2.4,<3\n","Procfile":"worker: python main.py\n","main.py":"import os\nimport discord\n\ntoken = os.environ.get(\"DISCORD_BOT_TOKEN\")\nif not token:\n    raise RuntimeError(\"DISCORD_BOT_TOKEN is required\")\n\nclient = discord.Client(intents=discord.Intents.default())\n\n@client.event\nasync def on_ready():\n    print(f\"Logged in as {client.user}\")\n\nclient.run(token)\n"}}};
-  const selected = templates[body.template];
+  const templateId = typeof body?.template === "string" ? body.template : "";
+  const selected = Object.hasOwn(templates, templateId) ? templates[templateId] : null;
   if (!selected) { sendJson(response, 400, { error: "テンプレートが不正です。" }); return; }
   if (uploadInProgress) { sendJson(response, 429, { error: "別のデプロイ処理中です。完了してから再試行してください。" }); return; }
   uploadInProgress = true;
@@ -1023,7 +1024,7 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
 
   if (request.method === "POST" && suffix === "variables/import") {
     const body = JSON.parse(await readBody(request, 32768));
-    const entries = body.entries;
+    const entries = Array.isArray(body?.entries) ? body.entries : null;
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 50) { sendJson(response, 400, { error: "環境変数は1〜50件で指定してください。" }); return; }
     const seen = new Set();
     let totalBytes = 0;
@@ -1405,7 +1406,7 @@ async function handle(request, response) {
     return;
   }
 
-  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|health-check|health-status|logs|variables(?:\\/import)?|domains|source|deploy|restart|stop|redeploy|rollback|cancel|template|settings|upload)$/);
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|health-check|health-status|logs|variables(?:\/import)?|domains|source|deploy|restart|stop|redeploy|rollback|cancel|template|settings|upload)$/);
   if (ownedApiMatch) {
     const user = readSession(request);
     if (!user || !readAccessList().includes(user.id)) {

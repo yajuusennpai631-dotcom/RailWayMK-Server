@@ -92,7 +92,12 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   useEffect(() => {
     setNewName(service.name);
     void Promise.allSettled([loadDeployments(), loadMetrics(), loadHealthStatus(), loadLogs(), loadVariables(), loadDomains(), loadGitHub()]);
-  }, [service.id, service.name, loadDeployments, loadMetrics, loadLogs, loadVariables, loadDomains, loadGitHub]);
+  }, [service.id, service.name, loadDeployments, loadMetrics, loadHealthStatus, loadLogs, loadVariables, loadDomains, loadGitHub]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void loadHealthStatus().catch(() => undefined), 60000);
+    return () => window.clearInterval(timer);
+  }, [loadHealthStatus]);
 
   useEffect(() => {
     if (!uploadTracking || ["SUCCESS", "FAILED", "CRASHED", "WAITING"].includes(uploadTracking.status)) return;
@@ -343,7 +348,8 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         if (!match) { invalidLines.push(index + 1); continue; }
         const name = match[1];
         let value = match[2].trim();
-        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+        const quoted = value.match(/^(['"])(.*)\1(?:\s+#.*)?$/);
+        if (quoted) value = quoted[2];
         else value = value.replace(/\s+#.*$/, "").trim();
         parsed.set(name, value);
       }
