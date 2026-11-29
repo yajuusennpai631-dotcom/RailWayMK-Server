@@ -34,6 +34,9 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const [githubRepos, setGithubRepos] = useState<GitHubRepo[]>([]);
   const [newName, setNewName] = useState(service.name);
   const [busy, setBusy] = useState(false);
+  const [zipFile, setZipFile] = useState<File | null>(null);
+  const [zipInputKey, setZipInputKey] = useState(0);
+  const [uploading, setUploading] = useState(false);
   const [tab, setTab] = useState<"deploy" | "github" | "metrics" | "logs" | "domains" | "variables" | "settings">("deploy");
 
   const loadDeployments = useCallback(async () => {
@@ -91,6 +94,37 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       notify(error instanceof Error ? error.message : "操作に失敗しました。");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function uploadZip() {
+    if (!zipFile || uploading || busy) return;
+    if (!zipFile.name.toLowerCase().endsWith(".zip")) {
+      notify("ZIPファイルを選択してください。");
+      return;
+    }
+    if (zipFile.size > 20 * 1024 * 1024) {
+      notify("ZIPファイルは20 MB以下にしてください。");
+      return;
+    }
+    setUploading(true);
+    try {
+      const response = await fetch(base + "/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/zip" },
+        body: zipFile,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "ZIPのアップロードに失敗しました。");
+      setZipFile(null);
+      setZipInputKey(value => value + 1);
+      notify(data.message || "ZIPをRailwayへ送信しました。");
+      await loadDeployments();
+      onChanged();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "ZIPのアップロードに失敗しました。");
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -206,6 +240,14 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         <button className="secondary-button" disabled={busy} onClick={() => void action("restart")}><RotateCw size={15} /> 再起動</button>
         <button className="secondary-button" disabled={busy} onClick={() => void action("stop")}><Square size={14} /> 停止</button>
       </div>
+      <section className="zip-upload-panel">
+        <div><h4>ZIPファイルからデプロイ</h4><p>ブラウザからZIPを選択して、このサービスへ直接デプロイします。最大20 MB。</p></div>
+        <label className="zip-file-picker"> <UploadCloud size={16} /> ZIPファイルを選択
+          <input key={zipInputKey} type="file" accept=".zip,application/zip" onChange={event => setZipFile(event.target.files?.[0] || null)} />
+        </label>
+        <div className="zip-upload-footer"><span>{zipFile ? `${zipFile.name} · ${(zipFile.size / 1024 / 1024).toFixed(1)} MB` : "ZIPファイルが選択されていません。"}</span><button type="button" className="primary-button" disabled={!zipFile || busy || uploading} onClick={() => void uploadZip()}>{uploading ? "アップロード中..." : "アップロードしてデプロイ"}</button></div>
+        <p className="tools-note">ZIP内のパストラバーサル・リンク・過大な展開サイズを検査します。ソースコード内にAPIキーやパスワードを含めないでください。</p>
+      </section>
       <h4>デプロイ履歴</h4>
       <div className="tools-list">{deployments.map(item => <div className="tools-list-row" key={item.id}><div><strong>{item.status}</strong><small>{new Date(item.createdAt).toLocaleString("ja-JP")} · {item.meta?.branch || "branch unknown"}</small>{item.meta?.commitMessage && <small>{item.meta.commitMessage}</small>}</div><code>{item.id.slice(0, 8)}</code></div>)}{deployments.length === 0 && <p className="tools-muted">デプロイ履歴はありません。</p>}</div>
     </div>}
