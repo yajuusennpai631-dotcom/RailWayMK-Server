@@ -1,7 +1,13 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { randomBytes, createHash, createHmac, timingSafeEqual, createCipheriv, createDecipheriv } from "node:crypto";
-import { extname, join, normalize, sep } from "node:path";
+import { dirname, extname, join, normalize, relative, resolve, sep } from "node:path";
+import yauzl from "yauzl";
 
 const root = join(process.cwd(), "dist");
 const dataDir = process.env.DATA_DIR || "/data";
@@ -600,10 +606,195 @@ async function monitorServices() {
   }
 }
 
+
+let uploadInProgress = false;
+const maxZipBytes = 20 * 1024 * 1024;
+const maxExtractedBytes = 100 * 1024 * 1024;
+const maxZipEntries = 1000;
+const maxZipEntryBytes = 25 * 1024 * 1024;
+
+function uploadError(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+async function extractUploadedZip(zipPath, outputDir) {
+  const zip = await new Promise((resolveZip, rejectZip) => {
+    yauzl.open(zipPath, { lazyEntries: true, decodeStrings: true, validateEntrySizes: true }, (error, archive) => {
+      if (error) rejectZip(uploadError("ZIPファイルを読み取れません。", 400));
+      else resolveZip(archive);
+    });
+  });
+
+  return new Promise((resolveZip, rejectZip) => {
+    let entryCount = 0;
+    let extractedBytes = 0;
+    let settled = false;
+    const fail = error => {
+      if (settled) return;
+      settled = true;
+      zip.close();
+      rejectZip(error);
+    };
+
+    zip.on("error", () => fail(uploadError("ZIPファイルが破損しているか、対応していない形式です。", 400)));
+    zip.on("end", () => {
+      if (settled) return;
+      settled = true;
+      if (entryCount === 0) rejectZip(uploadError("ZIPファイルにファイルがありません。", 400));
+      else resolveZip(entryCount);
+    });
+    zip.on("entry", entry => {
+      if (settled) return;
+      entryCount += 1;
+      if (entryCount > maxZipEntries) return fail(uploadError("ZIP内のファイル数は1000件以下にしてください。", 413));
+
+      const name = entry.fileName;
+      const parts = name.split("/");
+      const isDirectory = name.endsWith("/");
+      const fileType = (entry.externalFileAttributes >>> 16) & 0o170000;
+      if (!name || name.includes("\0") || name.includes("\\") || name.startsWith("/") ||
+        /^[A-Za-z]:/.test(name) || parts.some(part => part === ".." || part === ".") ||
+        (entry.generalPurposeBitFlag & 1) !== 0 ||
+        (fileType !== 0 && fileType !== 0o100000 && fileType !== 0o040000)) {
+        return fail(uploadError("ZIPに安全でないパス、リンク、または暗号化ファイルが含まれています。", 400));
+      }
+
+      if (!isDirectory) {
+        if (entry.uncompressedSize > maxZipEntryBytes) return fail(uploadError("ZIP内の単一ファイルは25 MB以下にしてください。", 413));
+        extractedBytes += entry.uncompressedSize;
+        if (extractedBytes > maxExtractedBytes) return fail(uploadError("ZIP展開後の合計サイズは100 MB以下にしてください。", 413));
+      }
+
+      const target = resolve(outputDir, ...parts.filter(Boolean));
+      const relativePath = relative(outputDir, target);
+      if (!relativePath || relativePath.startsWith(".." + sep) || relativePath === "..") {
+        return fail(uploadError("ZIP内に不正なファイルパスがあります。", 400));
+      }
+
+      const next = () => zip.readEntry();
+      if (isDirectory) {
+        mkdir(target, { recursive: true }).then(next).catch(fail);
+        return;
+      }
+
+      mkdir(dirname(target), { recursive: true }).then(() => {
+        zip.openReadStream(entry, (error, stream) => {
+          if (error) return fail(uploadError("ZIP内のファイルを読み取れません。", 400));
+          pipeline(stream, createWriteStream(target, { flags: "wx", mode: 0o600 }))
+            .then(next)
+            .catch(fail);
+        });
+      }).catch(fail);
+    });
+
+    zip.readEntry();
+  });
+}
+
+async function deployUploadedZip(request, response, user, serviceId, projectId, environmentId) {
+  if (request.method !== "POST") {
+    response.writeHead(405, { Allow: "POST" }).end();
+    return;
+  }
+  const origin = request.headers.origin;
+  const host = request.headers.host;
+  if (!origin || !host || new URL(origin).host !== host) {
+    sendJson(response, 403, { error: "不正なアップロード要求です。" });
+    return;
+  }
+  if (!["application/zip", "application/x-zip-compressed"].includes(String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase())) {
+    sendJson(response, 415, { error: "ZIPファイルを選択してください。" });
+    return;
+  }
+  const contentLength = Number(request.headers["content-length"] || 0);
+  if (contentLength > maxZipBytes) {
+    sendJson(response, 413, { error: "ZIPファイルは20 MB以下にしてください。" });
+    return;
+  }
+  if (uploadInProgress) {
+    sendJson(response, 429, { error: "別のアップロード処理中です。完了してから再試行してください。" });
+    return;
+  }
+
+  uploadInProgress = true;
+  const temporaryDir = await mkdtemp(join(tmpdir(), "railwaymk-upload-"));
+  try {
+    const zipPath = join(temporaryDir, "source.zip");
+    let receivedBytes = 0;
+    await pipeline(
+      request,
+      new Transform({
+        transform(chunk, encoding, callback) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > maxZipBytes) callback(uploadError("ZIPファイルは20 MB以下にしてください。", 413));
+          else callback(null, chunk);
+        },
+      }),
+      createWriteStream(zipPath, { flags: "wx", mode: 0o600 }),
+    );
+    if (receivedBytes < 4) throw uploadError("ZIPファイルが空か、不正です。", 400);
+
+    const extractedDir = join(temporaryDir, "source");
+    await mkdir(extractedDir, { mode: 0o700 });
+    await extractUploadedZip(zipPath, extractedDir);
+    const topLevel = await readdir(extractedDir, { withFileTypes: true });
+    const sourceDir = topLevel.length === 1 && topLevel[0].isDirectory()
+      ? join(extractedDir, topLevel[0].name)
+      : extractedDir;
+
+    const token = process.env.RAILWAY_PROJECT_TOKEN || process.env.RAILWAY_API_TOKEN;
+    if (!token) throw uploadError("Railwayデプロイトークンが設定されていません。", 503);
+    const cliEnv = { ...process.env };
+    delete cliEnv.RAILWAY_TOKEN;
+    delete cliEnv.RAILWAY_API_TOKEN;
+    cliEnv.RAILWAY_TOKEN = token;
+
+    await new Promise((resolveDeploy, rejectDeploy) => {
+      const child = spawn("railway", [
+        "up", "--detach",
+        "--project", projectId,
+        "--environment", environmentId,
+        "--service", ownedService(serviceId, user.id).railwayName,
+        "--message", "Browser ZIP upload",
+      ], { cwd: sourceDir, env: cliEnv, stdio: ["ignore", "ignore", "ignore"] });
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error) rejectDeploy(error);
+        else resolveDeploy();
+      };
+      const timer = setTimeout(() => {
+        child.kill("SIGTERM");
+        finish(uploadError("Railwayへのアップロードがタイムアウトしました。", 504));
+      }, 180000);
+      child.once("error", () => finish(uploadError("Railway CLIを起動できません。", 503)));
+      child.once("close", code => {
+        if (code === 0) finish();
+        else finish(uploadError("Railwayへのデプロイ要求に失敗しました。トークンとサービス設定を確認してください。", 502));
+      });
+    });
+
+    auditAction(user.id, serviceId, "deployment.upload", { bytes: receivedBytes });
+    sendJson(response, 202, { queued: true, message: "ZIPをRailwayへ送信しました。デプロイ履歴から状態を確認できます。" });
+  } finally {
+    await rm(temporaryDir, { recursive: true, force: true });
+    uploadInProgress = false;
+  }
+}
+
 async function handleOwnedServiceApi(request, response, user, url, serviceId) {
   ownedService(serviceId, user.id);
   const { projectId, environmentId } = serviceConfig();
   const suffix = url.pathname.slice(("/api/services/" + serviceId + "/").length);
+
+  if (suffix === "upload") {
+    await deployUploadedZip(request, response, user, serviceId, projectId, environmentId);
+    return;
+  }
 
   if (request.method === "GET" && suffix === "deployments") {
     sendJson(response, 200, { deployments: await latestDeployments(serviceId, 20) });
@@ -989,7 +1180,7 @@ async function handle(request, response) {
     return;
   }
 
-  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|domains|source|deploy|restart|stop|redeploy|settings)$/);
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|domains|source|deploy|restart|stop|redeploy|settings|upload)$/);
   if (ownedApiMatch) {
     const user = readSession(request);
     if (!user || !readAccessList().includes(user.id)) {
