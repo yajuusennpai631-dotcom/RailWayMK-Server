@@ -7,6 +7,7 @@ type Deployment = { id: string; status: string; createdAt: string; url?: string 
 type LogLine = { timestamp: string; message: string; severity?: string };
 type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { verificationToken?: string; certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
 type Metrics = { cpuCores: number | null; cpuPercentOfLimit: number | null; memoryMB: number | null; memoryPercentOfLimit: number | null };
+type HealthCheck = { ok: boolean; statusCode: number | null; latencyMs: number; checkedAt: string; error?: string };
 type GitHubRepo = { fullName: string; defaultBranch: string; private: boolean; htmlUrl: string };
 type UploadTracking = { baselineDeploymentId: string | null; startedAt: number; deploymentId: string | null; status: string; details?: string[] };
 
@@ -21,6 +22,8 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const base = "/api/services/" + service.id;
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [health, setHealth] = useState<HealthCheck | null>(null);
+  const [healthChecking, setHealthChecking] = useState(false);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [stream, setStream] = useState<"deploy" | "build">("deploy");
   const [variables, setVariables] = useState<string[]>([]);
@@ -155,6 +158,44 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       notify(error instanceof Error ? error.message : "操作に失敗しました。");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function deploymentAction(actionName: "rollback" | "cancel", deployment: Deployment) {
+    if (busy) return;
+    const message = actionName === "rollback"
+      ? "このデプロイの状態にロールバックを要求しますか？現在のデプロイは置き換えられます。"
+      : "このデプロイ処理をキャンセルしますか？";
+    if (!window.confirm(message)) return;
+    setBusy(true);
+    try {
+      await api(base + "/" + actionName, {
+        method: "POST",
+        body: JSON.stringify({ deploymentId: deployment.id }),
+      });
+      notify(actionName === "rollback"
+        ? "ロールバック要求を受け付けました。完了するまでデプロイ履歴を確認してください。"
+        : "キャンセル要求を受け付けました。");
+      await loadDeployments().catch(() => undefined);
+      onChanged();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "デプロイ操作に失敗しました。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkHealth() {
+    if (healthChecking) return;
+    setHealthChecking(true);
+    try {
+      const result = await api(base + "/health-check") as HealthCheck;
+      setHealth(result);
+      notify(result.ok ? "接続確認に成功しました。" : "接続確認で問題を検出しました。");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "接続確認に失敗しました。");
+    } finally {
+      setHealthChecking(false);
     }
   }
 
@@ -321,7 +362,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         <p className="tools-note">ZIP内のパストラバーサル・リンク・過大な展開サイズを検査します。ソースコード内にAPIキーやパスワードを含めないでください。</p><p className="tools-note">共有Railwayプロジェクト内で実行されます。Private Networkingによるサービス間の完全な分離は保証されないため、信頼できるコードのみをアップロードしてください。</p>
       </section>
       <h4>デプロイ履歴</h4>
-      <div className="tools-list">{deployments.map(item => <div className="tools-list-row" key={item.id}><div><strong>{item.status}</strong><small>{new Date(item.createdAt).toLocaleString("ja-JP")} · {item.meta?.branch || "branch unknown"}</small>{item.meta?.commitMessage && <small>{item.meta.commitMessage}</small>}</div><code>{item.id.slice(0, 8)}</code></div>)}{deployments.length === 0 && <p className="tools-muted">デプロイ履歴はありません。</p>}</div>
+      <div className="tools-list">{deployments.map(item => <div className="tools-list-row" key={item.id}><div><strong>{item.status}</strong><small>{new Date(item.createdAt).toLocaleString("ja-JP")} · {item.meta?.branch || "branch unknown"}</small>{item.meta?.commitMessage && <small>{item.meta.commitMessage}</small>}</div><div className="tools-actions">{item.canRollback && <button type="button" className="secondary-button" disabled={busy} onClick={() => void deploymentAction("rollback", item)}>ロールバック</button>}{["BUILDING", "DEPLOYING", "INITIALIZING", "QUEUED", "WAITING", "NEEDS_APPROVAL"].includes(item.status) && <button type="button" className="secondary-button" disabled={busy} onClick={() => void deploymentAction("cancel", item)}>キャンセル</button>}<code>{item.id.slice(0, 8)}</code></div></div>)}{deployments.length === 0 && <p className="tools-muted">デプロイ履歴はありません。</p>}</div>
     </div>}
     {tab === "github" && <div className="tools-content">
       <div className="tools-heading"><div><h3>GitHub連携</h3><p>GitHub Appでアカウントを認証し、アクセス可能なリポジトリを選択します。</p></div><GitBranch size={19} /></div>
@@ -341,11 +382,16 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       <p className="tools-note">GitHub OAuthは利用者のリポジトリアクセス確認に使用します。RailwayのserviceConnectはRailway側に接続済みのGitHubアカウントを使うため、Railway側にも対象リポジトリへのアクセス許可が必要です。OAuthだけでRailwayの接続権限を代替するものではありません。</p>
     </div>}
     {tab === "metrics" && <div className="tools-content">
-      <div className="tools-heading"><div><h3>リソース監視</h3><p>直近1時間の最新サンプル。データがない場合は未取得と表示します。</p></div><button className="secondary-button" onClick={() => void loadMetrics()}><RefreshCw size={14} /> 更新</button></div>
+      <div className="tools-heading"><div><h3>リソース・稼働監視</h3><p>直近1時間の最新リソース値と、公開URLへの接続確認です。</p></div><div className="tools-actions"><button className="secondary-button" disabled={healthChecking} onClick={() => void checkHealth()}>{healthChecking ? "確認中..." : "接続確認"}</button><button className="secondary-button" onClick={() => void loadMetrics()}><RefreshCw size={14} /> 更新</button></div></div>
       <div className="tools-metric-grid">
         <div><small>CPU / 0.25 vCPU</small><strong>{metrics?.cpuCores == null ? "—" : metrics.cpuCores.toFixed(3) + " vCPU"}</strong><span>{metrics?.cpuPercentOfLimit == null ? "未取得" : metrics.cpuPercentOfLimit + "% of limit"}</span></div>
         <div><small>Memory / 256 MB</small><strong>{metrics?.memoryMB == null ? "—" : metrics.memoryMB.toFixed(1) + " MB"}</strong><span>{metrics?.memoryPercentOfLimit == null ? "未取得" : metrics.memoryPercentOfLimit + "% of limit"}</span></div>
       </div>
+      <div className="tools-list-row">
+        <div><strong>公開URLの接続状態</strong><small>{health ? health.ok ? "正常応答 · HTTP " + health.statusCode : health.error || (health.statusCode ? "HTTP " + health.statusCode : "応答なし") : "まだ接続確認を実行していません。"}</small>{health && <small>{new Date(health.checkedAt).toLocaleString("ja-JP")} · {health.latencyMs} ms</small>}</div>
+        <strong>{health ? health.ok ? "正常" : "異常" : "未確認"}</strong>
+      </div>
+      <p className="tools-note">接続確認はボタンを押したときに実行します。Railwayが発行した *.up.railway.app のHTTPS公開URLのみを確認し、任意URLへのアクセスは行いません。</p>
       <p className="tools-note">現在は監視表示のみです。閾値超過時の自動停止は、誤停止防止の猶予判定・通知・監視ワーカーを追加してから有効化します。</p>
     </div>}
     {tab === "logs" && <div className="tools-content">
