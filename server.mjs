@@ -187,13 +187,27 @@ async function handleServicesApi(request, response, user) {
     return;
   }
 
-  if (request.method !== "POST") {
-    response.writeHead(405, { Allow: "GET, POST" }).end();
+  if (request.method !== "POST" && request.method !== "DELETE") {
+    response.writeHead(405, { Allow: "GET, POST, DELETE" }).end();
     return;
   }
 
   await serializeMutation(async () => {
     const body = JSON.parse(await readBody(request));
+    if (request.method === "DELETE") {
+      const id = typeof body.serviceId === "string" ? body.serviceId : "";
+      const store = readPlatformStore();
+      const owned = store.services.find(item => item.id === id && item.ownerId === user.id);
+      if (!owned) {
+        sendJson(response, 404, { error: "サービスが見つかりません。" });
+        return;
+      }
+      await railwayGraphql("mutation deleteService($id: String!) { serviceDelete(id: $id) }", { id });
+      store.services = store.services.filter(item => item.id !== id);
+      writePlatformStore(store);
+      sendJson(response, 200, { deleted: id });
+      return;
+    }
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const type = body.type;
     if (!name || name.length > 48 || /[\\r\\n\\0]/.test(name)) {
