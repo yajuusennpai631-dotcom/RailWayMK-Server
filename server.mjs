@@ -324,6 +324,218 @@ async function handleOAuthCallback(url, request, response) {
   response.end();
 }
 
+
+function ownedService(serviceId, userId) {
+  const item = readPlatformStore().services.find(service => service.id === serviceId && service.ownerId === userId);
+  if (!item) {
+    const error = new Error("サービスが見つかりません。");
+    error.status = 404;
+    throw error;
+  }
+  return item;
+}
+
+function auditAction(userId, serviceId, action, details = {}) {
+  const file = join(dataDir, "platform-audit.jsonl");
+  const entry = { at: new Date().toISOString(), userId, serviceId, action, details };
+  writeFileSync(file, JSON.stringify(entry) + "\n", { flag: "a", mode: 0o600 });
+}
+
+async function latestDeployments(serviceId, first = 10) {
+  const { projectId, environmentId } = serviceConfig();
+  const data = await railwayGraphql(
+    "query deployments($input: DeploymentListInput!, $first: Int) { deployments(input: $input, first: $first) { edges { node { id status createdAt url meta { branch commitHash commitMessage } canRedeploy canRollback } } } }",
+    { input: { projectId, serviceId, environmentId }, first },
+  );
+  return (data.deployments?.edges || []).map(edge => edge.node);
+}
+
+async function serviceMetrics(serviceId) {
+  const { environmentId } = serviceConfig();
+  const startDate = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const data = await railwayGraphql(
+    "query metrics($environmentId: String!, $serviceId: String, $startDate: DateTime!, $measurements: [MetricMeasurement!]!) { metrics(environmentId: $environmentId, serviceId: $serviceId, startDate: $startDate, measurements: $measurements) { measurement values { ts value } } }",
+    { environmentId, serviceId, startDate, measurements: ["CPU_USAGE", "MEMORY_USAGE_GB"] },
+  );
+  const output = {};
+  for (const metric of data.metrics || []) {
+    const values = metric.values || [];
+    const latest = values.length ? values[values.length - 1].value : null;
+    output[metric.measurement] = Number.isFinite(latest) ? latest : null;
+  }
+  return {
+    cpuCores: output.CPU_USAGE === undefined ? null : output.CPU_USAGE,
+    cpuPercentOfLimit: output.CPU_USAGE == null ? null : Math.round(output.CPU_USAGE / 0.25 * 1000) / 10,
+    memoryMB: output.MEMORY_USAGE_GB == null ? null : Math.round(output.MEMORY_USAGE_GB * 1024 * 10) / 10,
+    memoryPercentOfLimit: output.MEMORY_USAGE_GB == null ? null : Math.round(output.MEMORY_USAGE_GB / (256 / 1024) * 1000) / 10,
+  };
+}
+
+async function handleOwnedServiceApi(request, response, user, url, serviceId) {
+  ownedService(serviceId, user.id);
+  const { projectId, environmentId } = serviceConfig();
+  const suffix = url.pathname.slice(("/api/services/" + serviceId + "/").length);
+
+  if (request.method === "GET" && suffix === "deployments") {
+    sendJson(response, 200, { deployments: await latestDeployments(serviceId, 20) });
+    return;
+  }
+
+  if (request.method === "GET" && suffix === "metrics") {
+    sendJson(response, 200, { metrics: await serviceMetrics(serviceId), limits: { memoryMB: 256, cpuCores: 0.25 } });
+    return;
+  }
+
+  if (request.method === "GET" && suffix === "logs") {
+    const deployments = await latestDeployments(serviceId, 1);
+    const deployment = deployments[0];
+    if (!deployment) {
+      sendJson(response, 200, { deploymentId: null, logs: [] });
+      return;
+    }
+    const stream = url.searchParams.get("stream") === "build" ? "buildLogs" : "deploymentLogs";
+    const query = "query logs($deploymentId: String!, $limit: Int) { " + stream + "(deploymentId: $deploymentId, limit: $limit) { timestamp message severity } }";
+    const data = await railwayGraphql(query, { deploymentId: deployment.id, limit: 200 });
+    sendJson(response, 200, { deploymentId: deployment.id, stream, logs: data[stream] || [] });
+    return;
+  }
+
+  if (request.method === "GET" && suffix === "variables") {
+    const data = await railwayGraphql(
+      "query variables($projectId: String!, $environmentId: String!, $serviceId: String) { variables(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId) }",
+      { projectId, environmentId, serviceId },
+    );
+    sendJson(response, 200, { names: Object.keys(data.variables || {}).sort() });
+    return;
+  }
+
+  if (request.method === "PUT" && suffix === "variables") {
+    const body = JSON.parse(await readBody(request, 32768));
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const value = typeof body.value === "string" ? body.value : "";
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) || value.length > 8192 || name.startsWith("RAILWAY_")) {
+      sendJson(response, 400, { error: "環境変数名または値が不正です。RAILWAY_で始まる予約変数は変更できません。" });
+      return;
+    }
+    await railwayGraphql(
+      "mutation variableUpsert($input: VariableUpsertInput!) { variableUpsert(input: $input) }",
+      { input: { projectId, environmentId, serviceId, name, value } },
+    );
+    auditAction(user.id, serviceId, "variable.upsert", { name });
+    sendJson(response, 200, { saved: name });
+    return;
+  }
+
+  if (request.method === "DELETE" && suffix === "variables") {
+    const body = JSON.parse(await readBody(request));
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) || name.startsWith("RAILWAY_")) {
+      sendJson(response, 400, { error: "環境変数名が不正です。" });
+      return;
+    }
+    await railwayGraphql(
+      "mutation variableDelete($input: VariableDeleteInput!) { variableDelete(input: $input) }",
+      { input: { projectId, environmentId, serviceId, name } },
+    );
+    auditAction(user.id, serviceId, "variable.delete", { name });
+    sendJson(response, 200, { deleted: name });
+    return;
+  }
+
+  if (request.method === "POST" && suffix === "source") {
+    const body = JSON.parse(await readBody(request));
+    const repo = typeof body.repo === "string" ? body.repo.trim() : "";
+    const branch = typeof body.branch === "string" ? body.branch.trim() : "main";
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.length > 200 || !/^[A-Za-z0-9_./-]{1,120}$/.test(branch) || branch.includes("..")) {
+      sendJson(response, 400, { error: "GitHubリポジトリまたはブランチ名が不正です。" });
+      return;
+    }
+    await railwayGraphql(
+      "mutation serviceConnect($id: String!, $input: ServiceConnectInput!) { serviceConnect(id: $id, input: $input) { id } }",
+      { id: serviceId, input: { repo, branch } },
+    );
+    auditAction(user.id, serviceId, "source.connect", { repo, branch });
+    sendJson(response, 202, { connected: true, repo, branch, autoDeploy: true });
+    return;
+  }
+
+  if (request.method === "POST" && suffix === "deploy") {
+    const data = await railwayGraphql(
+      "mutation deploy($serviceId: String!, $environmentId: String!) { serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId) }",
+      { serviceId, environmentId },
+    );
+    auditAction(user.id, serviceId, "deployment.trigger");
+    sendJson(response, 202, { deploymentId: data.serviceInstanceDeployV2, status: "QUEUED" });
+    return;
+  }
+
+  if (request.method === "POST" && suffix === "restart") {
+    const deployments = await latestDeployments(serviceId, 1);
+    if (!deployments[0]) {
+      sendJson(response, 409, { error: "再起動できるデプロイがありません。" });
+      return;
+    }
+    await railwayGraphql("mutation restart($id: String!) { deploymentRestart(id: $id) }", { id: deployments[0].id });
+    auditAction(user.id, serviceId, "service.restart");
+    sendJson(response, 202, { restarted: true });
+    return;
+  }
+
+  if (request.method === "POST" && suffix === "stop") {
+    const deployments = await latestDeployments(serviceId, 1);
+    if (!deployments[0] || !["SUCCESS", "CRASHED", "DEPLOYING"].includes(deployments[0].status)) {
+      sendJson(response, 409, { error: "停止できる稼働中デプロイがありません。" });
+      return;
+    }
+    await railwayGraphql("mutation stop($id: String!) { deploymentStop(id: $id) }", { id: deployments[0].id });
+    auditAction(user.id, serviceId, "service.stop");
+    sendJson(response, 202, { stopped: true });
+    return;
+  }
+
+  if (request.method === "POST" && suffix === "redeploy") {
+    const deployments = await latestDeployments(serviceId, 1);
+    if (!deployments[0]) {
+      sendJson(response, 409, { error: "再デプロイできる履歴がありません。" });
+      return;
+    }
+    const data = await railwayGraphql(
+      "mutation redeploy($serviceId: String!, $environmentId: String!) { serviceInstanceRedeploy(serviceId: $serviceId, environmentId: $environmentId) }",
+      { serviceId, environmentId },
+    );
+    auditAction(user.id, serviceId, "deployment.redeploy");
+    sendJson(response, 202, { deploymentId: data.serviceInstanceRedeploy, status: "QUEUED" });
+    return;
+  }
+
+  if (request.method === "PATCH" && suffix === "settings") {
+    const body = JSON.parse(await readBody(request));
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name || name.length > 48 || /[\r\n\0]/.test(name)) {
+      sendJson(response, 400, { error: "サービス名は1〜48文字で指定してください。" });
+      return;
+    }
+    const safeName = name.normalize("NFKD").replace(/[^a-zA-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "service";
+    const railwayName = ("u" + user.id.slice(-6) + "-" + safeName).slice(0, 48);
+    await railwayGraphql(
+      "mutation rename($id: String!, $input: ServiceUpdateInput!) { serviceUpdate(id: $id, input: $input) { id name } }",
+      { id: serviceId, input: { name: railwayName } },
+    );
+    const store = readPlatformStore();
+    const target = store.services.find(item => item.id === serviceId && item.ownerId === user.id);
+    if (target) {
+      target.name = name;
+      target.railwayName = railwayName;
+      writePlatformStore(store);
+    }
+    auditAction(user.id, serviceId, "service.rename");
+    sendJson(response, 200, { name });
+    return;
+  }
+
+  sendJson(response, 404, { error: "API endpoint not found" });
+}
+
 async function handle(request, response) {
   let url;
   try {
@@ -417,6 +629,42 @@ async function handle(request, response) {
     return;
   }
 
+
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|source|deploy|restart|stop|redeploy|settings)$/);
+  if (ownedApiMatch) {
+    const user = readSession(request);
+    if (!user || !readAccessList().includes(user.id)) {
+      sendJson(response, 401, { error: "Unauthorized" });
+      return;
+    }
+    try {
+      await handleOwnedServiceApi(request, response, user, url, ownedApiMatch[1]);
+    } catch (error) {
+      console.error("Owned service API failed:", error.message);
+      sendJson(response, error.status || 500, { error: error.status ? error.message : "サービス操作に失敗しました。" });
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/admin/overview") {
+    const user = readSession(request);
+    const admins = (process.env.ADMIN_DISCORD_IDS || "").split(",").map(value => value.trim()).filter(value => /^\d{17,20}$/.test(value));
+    if (!user || !admins.includes(user.id)) {
+      sendJson(response, 403, { error: "管理者権限がありません。" });
+      return;
+    }
+    const store = readPlatformStore();
+    sendJson(response, 200, {
+      users: readAccessList(),
+      services: store.services.map(({ id, name, type, ownerId, createdAt }) => ({ id, name, type, ownerId, createdAt })),
+      audit: existsSync(join(dataDir, "platform-audit.jsonl"))
+        ? readFileSync(join(dataDir, "platform-audit.jsonl"), "utf8").trim().split("\n").filter(Boolean).slice(-100).reverse().map(line => {
+          try { return JSON.parse(line); } catch { return null; }
+        }).filter(Boolean)
+        : [],
+    });
+    return;
+  }
 
   if (url.pathname === "/api/services") {
     const user = readSession(request);
