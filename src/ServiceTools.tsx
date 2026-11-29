@@ -5,7 +5,7 @@ import { Activity, Clock3, GitBranch, Play, RotateCw, Square, TerminalSquare, Tr
 type ServiceRef = { id: string; name: string; type: "Website" | "Discord Bot" };
 type Deployment = { id: string; status: string; createdAt: string; url?: string | null; meta?: { branch?: string; commitHash?: string; commitMessage?: string } | null; canRedeploy?: boolean; canRollback?: boolean };
 type LogLine = { timestamp: string; message: string; severity?: string };
-type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
+type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { verificationToken?: string; certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
 type Metrics = { cpuCores: number | null; cpuPercentOfLimit: number | null; memoryMB: number | null; memoryPercentOfLimit: number | null };
 
 async function api(path: string, init?: RequestInit) {
@@ -210,7 +210,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       <h4>Railwayドメイン</h4>
       <div className="tools-list">{domains.serviceDomains.map(domain => <div className="tools-list-row" key={domain.id}><div><strong>{domain.domain}</strong><small>Port: {domain.targetPort ?? "自動"}</small></div><button className="icon-button" onClick={() => void deleteDomain(domain.id, "service")} aria-label="ドメインを削除"><Trash2 size={15} /></button></div>)}{domains.serviceDomains.length === 0 && <p className="tools-muted">Railwayドメインはありません。</p>}</div>
       <h4>カスタムドメイン</h4>
-      <div className="tools-list">{domains.customDomains.map(domain => <div className="tools-list-row" key={domain.id}><div><strong>{domain.domain}</strong><small>Certificate: {domain.status?.certificateStatus || "Pending"}</small>{domain.status?.dnsRecords?.map((record, index) => <small key={index}>{record.hostlabel || "@"} · {record.status} · {record.requiredValue}</small>)}</div><button className="icon-button" onClick={() => void deleteDomain(domain.id, "custom")} aria-label="カスタムドメインを削除"><Trash2 size={15} /></button></div>)}{domains.customDomains.length === 0 && <p className="tools-muted">カスタムドメインはありません。</p>}</div>
+      <div className="tools-list">{domains.customDomains.map(domain => <div className="tools-list-row" key={domain.id}><div><strong>{domain.domain}</strong><small>Certificate: {domain.status?.certificateStatus || "Pending"}</small>{domain.status?.verificationToken && <small>TXT verification token: {domain.status.verificationToken}</small>}{domain.status?.dnsRecords?.map((record, index) => <small key={index}>{record.hostlabel || "@"} · {record.status} · {record.requiredValue}</small>)}</div><button className="icon-button" onClick={() => void deleteDomain(domain.id, "custom")} aria-label="カスタムドメインを削除"><Trash2 size={15} /></button></div>)}{domains.customDomains.length === 0 && <p className="tools-muted">カスタムドメインはありません。</p>}</div>
     </div>}
     {tab === "variables" && <div className="tools-content">
       <div className="tools-heading"><div><h3>環境変数・Secret</h3><p>登録済みの値は取得・表示しません。</p></div><Variable size={19} /></div>
