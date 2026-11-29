@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Activity, Clock3, GitBranch, Play, RotateCw, Square, TerminalSquare, Trash2, UploadCloud, Variable, RefreshCw, Globe2 } from "lucide-react";
+import { Activity, Clock3, GitBranch, Play, RotateCw, Square, TerminalSquare, Trash2, UploadCloud, Variable, RefreshCw, Globe2, FileUp, Code2 } from "lucide-react";
 
 type ServiceRef = { id: string; name: string; type: "Website" | "Discord Bot" };
 type Deployment = { id: string; status: string; createdAt: string; url?: string | null; meta?: { branch?: string; commitHash?: string; commitMessage?: string } | null; canRedeploy?: boolean; canRollback?: boolean };
@@ -24,6 +24,9 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [health, setHealth] = useState<HealthCheck | null>(null);
   const [healthChecking, setHealthChecking] = useState(false);
+  const [envFile, setEnvFile] = useState<File | null>(null);
+  const [envImporting, setEnvImporting] = useState(false);
+  const [template, setTemplate] = useState<"node-web" | "node-bot" | "python-bot">("node-web");
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [stream, setStream] = useState<"deploy" | "build">("deploy");
   const [variables, setVariables] = useState<string[]>([]);
@@ -47,6 +50,11 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   const loadDeployments = useCallback(async () => {
     const data = await api(base + "/deployments");
     setDeployments(data.deployments || []);
+  }, [base]);
+
+  const loadHealthStatus = useCallback(async () => {
+    const data = await api(base + "/health-status");
+    setHealth(data.health || null);
   }, [base]);
 
   const loadMetrics = useCallback(async () => {
@@ -83,7 +91,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
 
   useEffect(() => {
     setNewName(service.name);
-    void Promise.allSettled([loadDeployments(), loadMetrics(), loadLogs(), loadVariables(), loadDomains(), loadGitHub()]);
+    void Promise.allSettled([loadDeployments(), loadMetrics(), loadHealthStatus(), loadLogs(), loadVariables(), loadDomains(), loadGitHub()]);
   }, [service.id, service.name, loadDeployments, loadMetrics, loadLogs, loadVariables, loadDomains, loadGitHub]);
 
   useEffect(() => {
@@ -199,6 +207,19 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     }
   }
 
+  async function deployTemplate() {
+    if (busy || uploading) return;
+    if (!window.confirm("選択したテンプレートで現在のサービスのソースコードを置き換えてデプロイしますか？")) return;
+    setBusy(true);
+    try {
+      await api(base + "/template", { method: "POST", body: JSON.stringify({ template }) });
+      notify("テンプレートのデプロイ要求を受け付けました。履歴で完了状態を確認してください。");
+      await loadDeployments();
+      onChanged();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "テンプレートをデプロイできませんでした。");
+    } finally { setBusy(false); }
+  }
   async function uploadZip() {
     if (!zipFile || uploading || busy) return;
     if (!zipFile.name.toLowerCase().endsWith(".zip")) {
@@ -307,6 +328,37 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     }
   }
 
+  async function importEnvFile() {
+    if (!envFile || envImporting || busy) return;
+    setEnvImporting(true);
+    try {
+      const source = await envFile.text();
+      if (new TextEncoder().encode(source).length > 32768) throw new Error(".envファイルは32 KB以下にしてください。");
+      const parsed = new Map<string, string>();
+      const invalidLines: number[] = [];
+      for (const [index, rawLine] of source.split(/\r?\n/).entries()) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
+        const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+        if (!match) { invalidLines.push(index + 1); continue; }
+        const name = match[1];
+        let value = match[2].trim();
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+        else value = value.replace(/\s+#.*$/, "").trim();
+        parsed.set(name, value);
+      }
+      if (invalidLines.length) throw new Error(".envの形式を確認してください。問題のある行: " + invalidLines.slice(0, 10).join(", "));
+      const entries = [...parsed.entries()].map(([name, value]) => ({ name, value }));
+      if (!entries.length || entries.length > 50) throw new Error(".envには1〜50個の環境変数を指定してください。");
+      const result = await api(base + "/variables/import", { method: "POST", body: JSON.stringify({ entries }) });
+      setEnvFile(null);
+      await loadVariables();
+      notify(result.imported.length + "件の環境変数を登録しました。値は表示されません。");
+    } catch (error) {
+      await loadVariables().catch(() => undefined);
+      notify(error instanceof Error ? error.message : ".envの取り込みに失敗しました。");
+    } finally { setEnvImporting(false); }
+  }
   async function deleteVariable(name: string) {
     if (!window.confirm(name + " を削除しますか？")) return;
     try {
@@ -347,6 +399,15 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         <button className="secondary-button" disabled={busy} onClick={() => void action("restart")}><RotateCw size={15} /> 再起動</button>
         <button className="secondary-button" disabled={busy} onClick={() => void action("stop")}><Square size={14} /> 停止</button>
       </div>
+      <section className="template-deploy-panel">
+        <div><h4><Code2 size={15} /> プロジェクトテンプレート</h4><p>サンプルコードをこのサービスへ送信してデプロイします。既存のソースコードは置き換わります。</p></div>
+        <label>テンプレート<select value={template} onChange={event => setTemplate(event.target.value as typeof template)}>
+          <option value="node-web">Node.js Webサイト</option>
+          <option value="node-bot">Node.js Discord Bot</option>
+          <option value="python-bot">Python Discord Bot</option>
+        </select></label>
+        <div className="zip-upload-footer"><span>Botテンプレートはデプロイ後に DISCORD_BOT_TOKEN を登録してください。</span><button type="button" className="primary-button" disabled={busy || uploading} onClick={() => void deployTemplate()}>テンプレートをデプロイ</button></div>
+      </section>
       <section className="zip-upload-panel">
         <div><h4>ZIPファイルからデプロイ</h4><p>ブラウザからZIPを選択して、このサービスへ直接デプロイします。最大20 MB。</p></div>
         <label className="zip-file-picker"> <UploadCloud size={16} /> ZIPファイルを選択
@@ -391,7 +452,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         <div><strong>公開URLの接続状態</strong><small>{health ? health.ok ? "正常応答 · HTTP " + health.statusCode : health.error || (health.statusCode ? "HTTP " + health.statusCode : "応答なし") : "まだ接続確認を実行していません。"}</small>{health && <small>{new Date(health.checkedAt).toLocaleString("ja-JP")} · {health.latencyMs} ms</small>}</div>
         <strong>{health ? health.ok ? "正常" : "異常" : "未確認"}</strong>
       </div>
-      <p className="tools-note">接続確認はボタンを押したときに実行します。Railwayが発行した *.up.railway.app のHTTPS公開URLのみを確認し、任意URLへのアクセスは行いません。</p>
+      <p className="tools-note">自動確認は約5分間隔で実行します。Railwayが発行した *.up.railway.app のHTTPS公開URLのみを確認します。最終確認: {health ? new Date(health.checkedAt).toLocaleString("ja-JP") : "まだありません"}。</p>
       <p className="tools-note">現在は監視表示のみです。閾値超過時の自動停止は、誤停止防止の猶予判定・通知・監視ワーカーを追加してから有効化します。</p>
     </div>}
     {tab === "logs" && <div className="tools-content">
@@ -417,6 +478,12 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         <label>値（Secret）<input required type="password" autoComplete="new-password" value={variableValue} onChange={e => setVariableValue(e.target.value)} placeholder="値を入力" /></label>
         <button className="primary-button" disabled={busy || !variableName.trim() || !variableValue}>保存・更新</button>
       </form>
+      <section className="env-import-panel">
+        <div><h4><FileUp size={15} /> .envファイルを一括登録</h4><p>値はブラウザからRailwayへ送信されます。登録済みの値は表示しません。</p></div>
+        <label className="zip-file-picker"><FileUp size={16} /> .envファイルを選択<input type="file" accept=".env,text/plain" onChange={event => setEnvFile(event.target.files?.[0] || null)} /></label>
+        <div className="zip-upload-footer"><span>{envFile ? envFile.name + " · " + (envFile.size / 1024).toFixed(1) + " KB" : "ファイル未選択"}</span><button type="button" className="primary-button" disabled={!envFile || envImporting || busy} onClick={() => void importEnvFile()}>{envImporting ? "取り込み中..." : ".envを登録"}</button></div>
+        <p className="tools-note">最大50変数・32 KB。コメントと引用符に対応します。変数展開や複数行値には対応しません。RAILWAY_で始まる予約変数は登録できません。</p>
+      </section>
       <div className="tools-list">{variables.map(name => <div className="tools-list-row" key={name}><div><strong>{name}</strong><small>値は非表示</small></div><button className="icon-button" aria-label={name + "を削除"} onClick={() => void deleteVariable(name)}><Trash2 size={15} /></button></div>)}{variables.length === 0 && <p className="tools-muted">環境変数はありません。</p>}</div>
     </div>}
     {tab === "settings" && <div className="tools-content">
