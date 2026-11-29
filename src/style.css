@@ -558,3 +558,13 @@ tbody tr:hover{background:var(--surface-hover)}
 .github-file-preview pre{margin:0;padding:14px;white-space:pre;overflow:auto;color:#dce4e8;font:11px/1.65 ui-monospace,SFMono-Regular,monospace;tab-size:2}
 .github-preview-empty{display:grid;place-items:center;gap:10px;min-height:220px;padding:20px;color:var(--muted);font-size:11px;text-align:center}
 @media(max-width:760px){.github-browser{padding:13px}.github-browser-layout{grid-template-columns:1fr}.github-file-list{max-height:260px}.github-file-preview{max-height:460px}.github-browser-controls{align-items:stretch}.github-browser-controls label{flex:1;min-width:100%}.github-browser-controls input{width:100%;min-width:0}.github-repo-actions{align-items:flex-start;flex-direction:column;gap:8px}}
+
+
+/* ZIP deployment status */
+.zip-deploy-status{display:grid;gap:7px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font-size:12px}
+.zip-deploy-status strong{font-size:13px}
+.zip-deploy-status span{color:var(--muted);overflow-wrap:anywhere}
+.zip-deploy-status code{display:block;padding:7px 9px;border-radius:6px;background:var(--surface-raised);color:var(--text-secondary);white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 ui-monospace,monospace}
+.zip-deploy-status.is-success{border-color:#39865d}
+.zip-deploy-status.is-error{border-color:#b94b4b}
+.zip-deploy-status .secondary-button{justify-self:start}
