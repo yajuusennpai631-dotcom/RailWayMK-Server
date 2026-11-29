@@ -577,6 +577,45 @@ async function serviceMetrics(serviceId) {
 }
 
 
+async function probeServiceHealth(serviceId) {
+  const deployments = await latestDeployments(serviceId, 1);
+  const targetUrl = deployments[0]?.url;
+  const checkedAt = new Date().toISOString();
+  if (!targetUrl) return { ok: false, statusCode: null, latencyMs: 0, checkedAt, error: "公開URLがありません。" };
+  let healthUrl;
+  try { healthUrl = new URL(targetUrl); } catch { return { ok: false, statusCode: null, latencyMs: 0, checkedAt, error: "有効な公開URLを取得できませんでした。" }; }
+  if (healthUrl.protocol !== "https:" || !healthUrl.hostname.endsWith(".up.railway.app") || healthUrl.username || healthUrl.password) return { ok: false, statusCode: null, latencyMs: 0, checkedAt, error: "安全性を確認できない公開URLです。" };
+  const startedAt = Date.now();
+  try {
+    const result = await fetch(healthUrl, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5000) });
+    if (result.body) await result.body.cancel().catch(() => {});
+    return { ok: result.status >= 200 && result.status < 300, statusCode: result.status, latencyMs: Date.now() - startedAt, checkedAt: new Date().toISOString() };
+  } catch { return { ok: false, statusCode: null, latencyMs: Date.now() - startedAt, checkedAt: new Date().toISOString(), error: "接続できませんでした。" }; }
+}
+
+let healthMonitorRunning = false;
+async function monitorHealthChecks() {
+  if (healthMonitorRunning) return;
+  healthMonitorRunning = true;
+  try {
+    const services = readPlatformStore().services;
+    for (const service of services) {
+      try {
+        const health = await probeServiceHealth(service.id);
+        await serializeMutation(async () => {
+          const store = readPlatformStore();
+          if (!store.services.some(item => item.id === service.id)) return;
+          const state = store.monitoring[service.id] || { overLimitSince: null, warningQueued: false, autoStopped: false, lastMetrics: null };
+          state.health = health;
+          store.monitoring[service.id] = state;
+          writePlatformStore(store);
+        });
+      } catch (error) { console.error("Health check failed for service", service.id, error.message); }
+    }
+  } finally { healthMonitorRunning = false; }
+}
+
+
 const RESOURCE_LIMITS = { cpuCores: 0.25, memoryMB: 256 };
 const RESOURCE_GRACE_MS = 12 * 60 * 60 * 1000;
 let monitorRunning = false;
@@ -837,10 +876,51 @@ async function deployUploadedZip(request, response, user, serviceId, projectId, 
   }
 }
 
+async function deployTemplate(request, response, user, serviceId, projectId, environmentId) {
+  if (request.method !== "POST") { response.writeHead(405, { Allow: "POST" }).end(); return; }
+  const origin = request.headers.origin;
+  const host = request.headers.host;
+  if (!origin || !host || new URL(origin).host !== host) { sendJson(response, 403, { error: "不正なテンプレートデプロイ要求です。" }); return; }
+  const body = JSON.parse(await readBody(request, 4096));
+  const templates = {"node-web":{"files":{"package.json":"{\n  \"name\": \"railwaymk-node-web\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\"\n  }\n}\n","index.js":"import { createServer } from \"node:http\";\nconst port = Number(process.env.PORT || 3000);\ncreateServer((request, response) => {\n  response.writeHead(200, { \"Content-Type\": \"text/html; charset=utf-8\" });\n  response.end(\"<!doctype html><html lang=\\\"ja\\\"><meta charset=\\\"utf-8\\\"><meta name=\\\"viewport\\\" content=\\\"width=device-width,initial-scale=1\\\"><title>RailWayMK</title><main><h1>Node.js Web</h1><p>RailWayMK Server template is running.</p></main></html>\");\n}).listen(port, \"0.0.0.0\");\n"}},"node-bot":{"files":{"package.json":"{\n  \"name\": \"railwaymk-discord-bot\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node index.js\"\n  },\n  \"dependencies\": {\n    \"discord.js\": \"^14.16.3\"\n  }\n}\n","index.js":"import { Client, GatewayIntentBits, Events } from \"discord.js\";\nconst token = process.env.DISCORD_BOT_TOKEN;\nif (!token) throw new Error(\"DISCORD_BOT_TOKEN is required\");\nconst client = new Client({ intents: [GatewayIntentBits.Guilds] });\nclient.once(Events.ClientReady, ready => console.log(\"Logged in as \" + ready.user.tag));\nclient.login(token);\n"}},"python-bot":{"files":{"requirements.txt":"discord.py>=2.4,<3\n","Procfile":"worker: python main.py\n","main.py":"import os\nimport discord\n\ntoken = os.environ.get(\"DISCORD_BOT_TOKEN\")\nif not token:\n    raise RuntimeError(\"DISCORD_BOT_TOKEN is required\")\n\nclient = discord.Client(intents=discord.Intents.default())\n\n@client.event\nasync def on_ready():\n    print(f\"Logged in as {client.user}\")\n\nclient.run(token)\n"}}};
+  const selected = templates[body.template];
+  if (!selected) { sendJson(response, 400, { error: "テンプレートが不正です。" }); return; }
+  if (uploadInProgress) { sendJson(response, 429, { error: "別のデプロイ処理中です。完了してから再試行してください。" }); return; }
+  uploadInProgress = true;
+  let temporaryDir;
+  try {
+    temporaryDir = await mkdtemp(join(tmpdir(), "railwaymk-template-"));
+    for (const [name, content] of Object.entries(selected.files)) writeFileSync(join(temporaryDir, name), content, { mode: 0o600, flag: "wx" });
+    const cliEnv = { ...process.env };
+    delete cliEnv.RAILWAY_TOKEN;
+    delete cliEnv.RAILWAY_API_TOKEN;
+    if (process.env.RAILWAY_PROJECT_TOKEN) cliEnv.RAILWAY_TOKEN = process.env.RAILWAY_PROJECT_TOKEN;
+    else if (process.env.RAILWAY_API_TOKEN) cliEnv.RAILWAY_API_TOKEN = process.env.RAILWAY_API_TOKEN;
+    else throw uploadError("Railwayデプロイトークンが設定されていません。", 503);
+    await new Promise((resolveDeploy, rejectDeploy) => {
+      const child = spawn("railway", ["up", "--detach", "--project", projectId, "--environment", environmentId, "--service", ownedService(serviceId, user.id).railwayName, "--message", "Template: " + body.template], { cwd: temporaryDir, env: cliEnv, stdio: ["ignore", "ignore", "ignore"] });
+      let settled = false;
+      const finish = error => { if (settled) return; settled = true; clearTimeout(timer); if (error) rejectDeploy(error); else resolveDeploy(); };
+      const timer = setTimeout(() => { child.kill("SIGTERM"); finish(uploadError("テンプレートのデプロイがタイムアウトしました。", 504)); }, 180000);
+      child.once("error", () => finish(uploadError("Railway CLIを起動できません。", 503)));
+      child.once("close", code => code === 0 ? finish() : finish(uploadError("テンプレートのデプロイ要求に失敗しました。", 502)));
+    });
+    auditAction(user.id, serviceId, "deployment.template", { template: body.template });
+    sendJson(response, 202, { queued: true, template: body.template, message: "テンプレートを送信しました。デプロイ履歴から状態を確認してください。" });
+  } finally {
+    try { if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true }); }
+    finally { uploadInProgress = false; }
+  }
+}
 async function handleOwnedServiceApi(request, response, user, url, serviceId) {
   ownedService(serviceId, user.id);
   const { projectId, environmentId } = serviceConfig();
   const suffix = url.pathname.slice(("/api/services/" + serviceId + "/").length);
+
+  if (suffix === "template") {
+    await deployTemplate(request, response, user, serviceId, projectId, environmentId);
+    return;
+  }
 
   if (suffix === "upload") {
     await deployUploadedZip(request, response, user, serviceId, projectId, environmentId);
@@ -852,43 +932,21 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
     return;
   }
 
+  if (request.method === "GET" && suffix === "health-status") {
+    sendJson(response, 200, { health: readPlatformStore().monitoring[serviceId]?.health || null, intervalMinutes: 5 });
+    return;
+  }
+
   if (request.method === "GET" && suffix === "health-check") {
-    const deployments = await latestDeployments(serviceId, 1);
-    const targetUrl = deployments[0]?.url;
-    if (!targetUrl) {
-      sendJson(response, 409, { error: "確認できる公開URLがありません。先にデプロイしてください。" });
-      return;
-    }
-    let healthUrl;
-    try {
-      healthUrl = new URL(targetUrl);
-    } catch {
-      sendJson(response, 502, { error: "Railwayから有効な公開URLを取得できませんでした。" });
-      return;
-    }
-    if (healthUrl.protocol !== "https:" || !healthUrl.hostname.endsWith(".up.railway.app") || healthUrl.username || healthUrl.password) {
-      sendJson(response, 502, { error: "安全性を確認できない公開URLのため、接続確認を中止しました。" });
-      return;
-    }
-    const startedAt = Date.now();
-    try {
-      const result = await fetch(healthUrl, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5000) });
-      if (result.body) await result.body.cancel().catch(() => {});
-      sendJson(response, 200, {
-        ok: result.status >= 200 && result.status < 300,
-        statusCode: result.status,
-        latencyMs: Date.now() - startedAt,
-        checkedAt: new Date().toISOString(),
-      });
-    } catch {
-      sendJson(response, 200, {
-        ok: false,
-        statusCode: null,
-        latencyMs: Date.now() - startedAt,
-        checkedAt: new Date().toISOString(),
-        error: "接続できませんでした。サービスの起動状態とログを確認してください。",
-      });
-    }
+    const health = await probeServiceHealth(serviceId);
+    await serializeMutation(async () => {
+      const store = readPlatformStore();
+      const state = store.monitoring[serviceId] || { overLimitSince: null, warningQueued: false, autoStopped: false, lastMetrics: null };
+      state.health = health;
+      store.monitoring[serviceId] = state;
+      writePlatformStore(store);
+    });
+    sendJson(response, 200, health);
     return;
   }
 
@@ -963,6 +1021,37 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
     return;
   }
 
+  if (request.method === "POST" && suffix === "variables/import") {
+    const body = JSON.parse(await readBody(request, 32768));
+    const entries = body.entries;
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 50) { sendJson(response, 400, { error: "環境変数は1〜50件で指定してください。" }); return; }
+    const seen = new Set();
+    let totalBytes = 0;
+    for (const entry of entries) {
+      const name = typeof entry?.name === "string" ? entry.name : "";
+      const value = typeof entry?.value === "string" ? entry.value : null;
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) || name.startsWith("RAILWAY_") || value === null || value.length > 8192 || seen.has(name)) {
+        sendJson(response, 400, { error: "環境変数の名前・値が不正です。重複名やRAILWAY_予約変数は登録できません。" }); return;
+      }
+      seen.add(name);
+      totalBytes += Buffer.byteLength(name) + Buffer.byteLength(value);
+    }
+    if (totalBytes > 24576) { sendJson(response, 413, { error: "環境変数の合計サイズは24 KB以下にしてください。" }); return; }
+    const applied = [];
+    for (const entry of entries) {
+      try {
+        await railwayGraphql("mutation variableUpsert($input: VariableUpsertInput!) { variableUpsert(input: $input) }", { input: { projectId, environmentId, serviceId, name: entry.name, value: entry.value } });
+        applied.push(entry.name);
+      } catch {
+        auditAction(user.id, serviceId, "variable.import.partial", { applied });
+        sendJson(response, 502, { error: "一括登録が途中で失敗しました。登録済みの変数を確認してください。", applied });
+        return;
+      }
+    }
+    auditAction(user.id, serviceId, "variable.import", { names: applied });
+    sendJson(response, 200, { imported: applied });
+    return;
+  }
   if (request.method === "GET" && suffix === "variables") {
     const data = await railwayGraphql(
       "query variables($projectId: String!, $environmentId: String!, $serviceId: String) { variables(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId) }",
@@ -1316,7 +1405,7 @@ async function handle(request, response) {
     return;
   }
 
-  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|health-check|logs|variables|domains|source|deploy|restart|stop|redeploy|rollback|cancel|settings|upload)$/);
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|health-check|health-status|logs|variables(?:\\/import)?|domains|source|deploy|restart|stop|redeploy|rollback|cancel|template|settings|upload)$/);
   if (ownedApiMatch) {
     const user = readSession(request);
     if (!user || !readAccessList().includes(user.id)) {
@@ -1406,7 +1495,28 @@ async function handle(request, response) {
       return;
     }
     const store = readPlatformStore();
+    const resourceSamples = [];
+    const servicesToSample = store.services.slice(0, 100);
+    for (let index = 0; index < servicesToSample.length; index += 5) {
+      const batch = await Promise.all(servicesToSample.slice(index, index + 5).map(async service => {
+        try { return { service, metrics: await serviceMetrics(service.id) }; }
+        catch { return { service, metrics: null }; }
+      }));
+      resourceSamples.push(...batch);
+    }
+    const ownerTotals = new Map();
+    for (const { service, metrics } of resourceSamples) {
+      const total = ownerTotals.get(service.ownerId) || { ownerId: service.ownerId, serviceCount: 0, measuredCpuServices: 0, measuredMemoryServices: 0, cpuCores: 0, memoryMB: 0 };
+      total.serviceCount += 1;
+      if (metrics?.cpuCores != null) { total.cpuCores += metrics.cpuCores; total.measuredCpuServices += 1; }
+      if (metrics?.memoryMB != null) { total.memoryMB += metrics.memoryMB; total.measuredMemoryServices += 1; }
+      ownerTotals.set(service.ownerId, total);
+    }
+    const resourceUsage = [...ownerTotals.values()].map(item => ({ ...item, cpuCores: item.measuredCpuServices ? Math.round(item.cpuCores * 1000) / 1000 : null, memoryMB: item.measuredMemoryServices ? Math.round(item.memoryMB * 10) / 10 : null }));
     sendJson(response, 200, {
+      resourceUsage,
+      resourceUsageSampledServices: resourceSamples.length,
+      resourceUsageTotalServices: store.services.length,
       users: readAccessList(),
       services: store.services.map(({ id, name, type, ownerId, createdAt }) => ({ id, name, type, ownerId, createdAt })),
       audit: existsSync(join(dataDir, "platform-audit.jsonl"))
@@ -1486,4 +1596,6 @@ createServer((request, response) => {
   process.stdout.write(`RailWayMK Server listening on port ${port}\n`);
   setTimeout(() => void monitorServices(), 15000);
   setInterval(() => void monitorServices(), 60 * 1000);
+  setTimeout(() => void monitorHealthChecks(), 25000);
+  setInterval(() => void monitorHealthChecks(), 5 * 60 * 1000);
 });
