@@ -87,11 +87,12 @@ function writeAccessList(users) {
   renameSync(temporary, accessFile);
 }
 
-function sendJson(response, status, data) {
+function sendJson(response, status, data, extraHeaders = {}) {
   response.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    ...extraHeaders,
   });
   response.end(JSON.stringify(data));
 }
@@ -273,8 +274,7 @@ async function handle(request, response) {
       return;
     }
     if (!readAccessList().includes(user.id)) {
-      response.writeHead(401, { "Set-Cookie": `railwaymk_session=; ${cookieOptions(0)}` });
-      sendJson(response, 401, { authenticated: false });
+      sendJson(response, 401, { authenticated: false }, { "Set-Cookie": `railwaymk_session=; ${cookieOptions(0)}` });
       return;
     }
     sendJson(response, 200, { authenticated: true, user: { id: user.id, username: user.username } });
