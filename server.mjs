@@ -402,7 +402,7 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
 
   if (request.method === "GET" && suffix === "domains") {
     const data = await railwayGraphql(
-      "query domains($projectId: String!, $environmentId: String!, $serviceId: String!) { domains(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId) { serviceDomains { id domain targetPort } customDomains { id domain status { certificateStatus dnsRecords { hostlabel requiredValue currentValue status } } } } }",
+      "query domains($projectId: String!, $environmentId: String!, $serviceId: String!) { domains(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId) { serviceDomains { id domain targetPort } customDomains { id domain status { verificationToken certificateStatus dnsRecords { hostlabel requiredValue currentValue status } } } } }",
       { projectId, environmentId, serviceId },
     );
     sendJson(response, 200, data.domains || { serviceDomains: [], customDomains: [] });
