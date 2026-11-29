@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
+import { randomBytes, createHmac, timingSafeEqual, createCipheriv, createDecipheriv } from "node:crypto";
 import { extname, join, normalize, sep } from "node:path";
 
 const root = join(process.cwd(), "dist");
@@ -258,6 +258,117 @@ async function handleServicesApi(request, response, user) {
       quota: { website: websiteCount + (type === "Website" ? 1 : 0), bot: botCount + (type === "Discord Bot" ? 1 : 0), websiteLimit: 2, botLimit: 2, totalLimit: 4 },
     });
   });
+}
+
+
+const githubConnectionsFile = join(dataDir, "github-connections.json");
+
+function githubEncryptionKey() {
+  const key = Buffer.from(required("GITHUB_TOKEN_ENCRYPTION_KEY"), "base64");
+  if (key.length !== 32) throw new Error("GITHUB_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key");
+  return key;
+}
+
+function encryptGitHubToken(token) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", githubEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+  return { iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: encrypted.toString("base64") };
+}
+
+function decryptGitHubToken(value) {
+  const decipher = createDecipheriv("aes-256-gcm", githubEncryptionKey(), Buffer.from(value.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(value.tag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(value.data, "base64")), decipher.final()]).toString("utf8");
+}
+
+function readGitHubConnections() {
+  if (!existsSync(githubConnectionsFile)) return {};
+  const value = JSON.parse(readFileSync(githubConnectionsFile, "utf8"));
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("GitHub connection store is invalid");
+  return value;
+}
+
+function writeGitHubConnections(value) {
+  const temporary = `${githubConnectionsFile}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(temporary, JSON.stringify(value) + "\\n", { mode: 0o600 });
+  renameSync(temporary, githubConnectionsFile);
+}
+
+function githubAuthorizedUser(request) {
+  const user = readSession(request);
+  return user && readAccessList().includes(user.id) ? user : null;
+}
+
+async function handleGitHubCallback(url, request, response) {
+  const cookies = parseCookies(request.headers.cookie);
+  const state = url.searchParams.get("state") || "";
+  if (!state || !cookies.railwaymk_github_state || !safeEqual(state, cookies.railwaymk_github_state)) {
+    response.writeHead(400, { "Set-Cookie": `railwaymk_github_state=; ${cookieOptions(0)}` }).end("Invalid GitHub OAuth state");
+    return;
+  }
+  const user = githubAuthorizedUser(request);
+  const code = url.searchParams.get("code") || "";
+  if (!user || !code) {
+    response.writeHead(302, { Location: "/?github=failed", "Set-Cookie": `railwaymk_github_state=; ${cookieOptions(0)}` }).end();
+    return;
+  }
+  const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { "Accept": "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: required("GITHUB_APP_CLIENT_ID"),
+      client_secret: required("GITHUB_APP_CLIENT_SECRET"),
+      code,
+      redirect_uri: required("GITHUB_REDIRECT_URI"),
+    }),
+  });
+  const tokenData = await tokenResponse.json();
+  if (!tokenResponse.ok || !tokenData.access_token) throw new Error("GitHub OAuth token exchange failed");
+  const profileResponse = await fetch("https://api.github.com/user", {
+    headers: { Authorization: `Bearer ${tokenData.access_token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "RailWayMK-Server" },
+  });
+  if (!profileResponse.ok) throw new Error("GitHub profile lookup failed");
+  const profile = await profileResponse.json();
+  const connections = readGitHubConnections();
+  connections[user.id] = { githubLogin: profile.login, token: encryptGitHubToken(tokenData.access_token), connectedAt: new Date().toISOString() };
+  writeGitHubConnections(connections);
+  auditAction(user.id, null, "github.connect", { githubLogin: profile.login });
+  response.writeHead(302, {
+    Location: "/?github=connected",
+    "Cache-Control": "no-store",
+    "Set-Cookie": `railwaymk_github_state=; ${cookieOptions(0)}`,
+  }).end();
+}
+
+async function handleGitHubApi(request, response, user, url) {
+  const connections = readGitHubConnections();
+  const connection = connections[user.id];
+  if (request.method === "GET" && url.pathname === "/api/github/status") {
+    sendJson(response, 200, { connected: Boolean(connection), githubLogin: connection?.githubLogin || null, connectedAt: connection?.connectedAt || null });
+    return;
+  }
+  if (request.method === "GET" && url.pathname === "/api/github/repos") {
+    if (!connection) { sendJson(response, 409, { error: "GitHubアカウントを先に接続してください。" }); return; }
+    const token = decryptGitHubToken(connection.token);
+    const repoResponse = await fetch("https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member", {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "RailWayMK-Server" },
+    });
+    if (!repoResponse.ok) throw new Error("GitHub repository list failed");
+    const repositories = await repoResponse.json();
+    sendJson(response, 200, { repositories: repositories.map(repo => ({
+      fullName: repo.full_name, defaultBranch: repo.default_branch, private: repo.private, htmlUrl: repo.html_url,
+    })) });
+    return;
+  }
+  if (request.method === "DELETE" && url.pathname === "/api/github/connection") {
+    delete connections[user.id];
+    writeGitHubConnections(connections);
+    auditAction(user.id, null, "github.disconnect");
+    sendJson(response, 200, { disconnected: true });
+    return;
+  }
+  sendJson(response, 404, { error: "API endpoint not found" });
 }
 
 function adminAuthorized(request) {
@@ -747,6 +858,33 @@ async function handle(request, response) {
     return;
   }
 
+  if (url.pathname === "/auth/github/login") {
+    const user = githubAuthorizedUser(request);
+    if (!user) { response.writeHead(302, { Location: "/login" }).end(); return; }
+    const state = randomBytes(24).toString("base64url");
+    const authorize = new URL("https://github.com/login/oauth/authorize");
+    authorize.search = new URLSearchParams({
+      client_id: required("GITHUB_APP_CLIENT_ID"),
+      redirect_uri: required("GITHUB_REDIRECT_URI"),
+      state,
+    }).toString();
+    response.writeHead(302, {
+      Location: authorize.toString(),
+      "Cache-Control": "no-store",
+      "Set-Cookie": `railwaymk_github_state=${state}; ${cookieOptions(600)}`,
+    }).end();
+    return;
+  }
+
+  if (url.pathname === "/auth/github/callback") {
+    try { await handleGitHubCallback(url, request, response); }
+    catch (error) {
+      console.error("GitHub OAuth callback failed:", error.message);
+      response.writeHead(302, { Location: "/?github=failed", "Set-Cookie": `railwaymk_github_state=; ${cookieOptions(0)}` }).end();
+    }
+    return;
+  }
+
   if (url.pathname === "/auth/login") {
     const state = randomBytes(24).toString("base64url");
     const clientId = required("DISCORD_CLIENT_ID");
@@ -784,6 +922,14 @@ async function handle(request, response) {
     return;
   }
 
+
+  if (url.pathname.startsWith("/api/github/")) {
+    const user = githubAuthorizedUser(request);
+    if (!user) { sendJson(response, 401, { error: "Unauthorized" }); return; }
+    try { await handleGitHubApi(request, response, user, url); }
+    catch (error) { console.error("GitHub API failed:", error.message); sendJson(response, 500, { error: "GitHub連携の処理に失敗しました。" }); }
+    return;
+  }
 
   const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|logs|variables|domains|source|deploy|restart|stop|redeploy|settings)$/);
   if (ownedApiMatch) {
