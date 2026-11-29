@@ -676,7 +676,7 @@ async function handle(request, response) {
     return;
   }
 
-  if (url.pathname === "/api/internal/resource-alerts") {
+  if (url.pathname === "/api/internal/resource-alerts" || /^\/api\/internal\/resource-alerts\/[a-f0-9]{32}\/ack$/.test(url.pathname)) {
     if (!adminAuthorized(request)) {
       sendJson(response, 401, { error: "Unauthorized" });
       return;
