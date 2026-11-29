@@ -108,6 +108,142 @@ async function readBody(request, maxBytes = 8192) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+
+const platformFile = join(dataDir, "platform-state.json");
+let mutationQueue = Promise.resolve();
+
+function readPlatformStore() {
+  mkdirSync(dataDir, { recursive: true });
+  if (!existsSync(platformFile)) writeFileSync(platformFile, JSON.stringify({ services: [] }) + "\\n", { mode: 0o600 });
+  const value = JSON.parse(readFileSync(platformFile, "utf8"));
+  if (!value || !Array.isArray(value.services)) throw new Error("Platform store is invalid");
+  return value;
+}
+
+function writePlatformStore(value) {
+  const temporary = `${platformFile}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(temporary, JSON.stringify(value) + "\\n", { mode: 0o600 });
+  renameSync(temporary, platformFile);
+}
+
+function serializeMutation(operation) {
+  const next = mutationQueue.then(operation, operation);
+  mutationQueue = next.catch(() => {});
+  return next;
+}
+
+async function railwayGraphql(query, variables = {}) {
+  const token = process.env.RAILWAY_PROJECT_TOKEN || process.env.RAILWAY_API_TOKEN;
+  if (!token) {
+    const error = new Error("Railway API token is not configured");
+    error.status = 503;
+    throw error;
+  }
+  const projectToken = Boolean(process.env.RAILWAY_PROJECT_TOKEN);
+  const response = await fetch("https://backboard.railway.com/graphql/v2", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      [projectToken ? "Project-Access-Token" : "Authorization"]: projectToken ? token : `Bearer ${token}`,
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  const result = await response.json();
+  if (!response.ok || result.errors?.length) {
+    const error = new Error(result.errors?.[0]?.message || `Railway API returned HTTP ${response.status}`);
+    error.status = response.status === 429 ? 429 : 502;
+    throw error;
+  }
+  return result.data;
+}
+
+function serviceConfig() {
+  const projectId = process.env.RAILWAY_PROJECT_ID;
+  const environmentId = process.env.RAILWAY_ENVIRONMENT_ID;
+  if (!projectId || !environmentId) {
+    const error = new Error("Shared Railway project is not configured");
+    error.status = 503;
+    throw error;
+  }
+  return { projectId, environmentId };
+}
+
+async function handleServicesApi(request, response, user) {
+  if (request.method === "GET") {
+    const store = readPlatformStore();
+    const services = store.services.filter(item => item.ownerId === user.id);
+    sendJson(response, 200, {
+      services: services.map(({ id, name, type, createdAt }) => ({
+        id, name, type, createdAt, status: "Unknown", cpu: null, memory: null,
+      })),
+      quota: {
+        website: services.filter(item => item.type === "Website").length,
+        bot: services.filter(item => item.type === "Discord Bot").length,
+        websiteLimit: 2,
+        botLimit: 2,
+        totalLimit: 4,
+      },
+    });
+    return;
+  }
+
+  if (request.method !== "POST") {
+    response.writeHead(405, { Allow: "GET, POST" }).end();
+    return;
+  }
+
+  await serializeMutation(async () => {
+    const body = JSON.parse(await readBody(request));
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const type = body.type;
+    if (!name || name.length > 48 || /[\\r\\n\\0]/.test(name)) {
+      sendJson(response, 400, { error: "サービス名は1〜48文字で指定してください。" });
+      return;
+    }
+    if (type !== "Website" && type !== "Discord Bot") {
+      sendJson(response, 400, { error: "サービス種別が不正です。" });
+      return;
+    }
+
+    const store = readPlatformStore();
+    const owned = store.services.filter(item => item.ownerId === user.id);
+    const websiteCount = owned.filter(item => item.type === "Website").length;
+    const botCount = owned.filter(item => item.type === "Discord Bot").length;
+    if (owned.length >= 4 || (type === "Website" && websiteCount >= 2) || (type === "Discord Bot" && botCount >= 2)) {
+      sendJson(response, 409, {
+        error: "サービス作成上限に達しています。",
+        quota: { website: websiteCount, bot: botCount, websiteLimit: 2, botLimit: 2, totalLimit: 4 },
+      });
+      return;
+    }
+
+    const { projectId } = serviceConfig();
+    const suffix = user.id.slice(-6);
+    const safeName = name.normalize("NFKD").replace(/[^a-zA-Z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "service";
+    const railwayName = `u${suffix}-${safeName}`.slice(0, 48);
+    const data = await railwayGraphql(
+      "mutation createService($input: ServiceCreateInput!) { serviceCreate(input: $input) { id name } }",
+      { input: { projectId, name: railwayName } },
+    );
+    const created = data.serviceCreate;
+    if (!created?.id) throw new Error("Railway did not return a service ID");
+
+    store.services.push({
+      id: created.id,
+      name,
+      railwayName: created.name,
+      type,
+      ownerId: user.id,
+      createdAt: new Date().toISOString(),
+    });
+    writePlatformStore(store);
+    sendJson(response, 201, {
+      service: { id: created.id, name, type, createdAt: new Date().toISOString(), status: "Not deployed", cpu: null, memory: null },
+      quota: { website: websiteCount + (type === "Website" ? 1 : 0), bot: botCount + (type === "Discord Bot" ? 1 : 0), websiteLimit: 2, botLimit: 2, totalLimit: 4 },
+    });
+  });
+}
+
 function adminAuthorized(request) {
   const token = process.env.OPS_API_TOKEN;
   if (!token) return false;
@@ -264,6 +400,22 @@ async function handle(request, response) {
   if (url.pathname === "/auth/logout" && request.method === "POST") {
     response.writeHead(303, { Location: "/login", "Set-Cookie": `railwaymk_session=; ${cookieOptions(0)}` });
     response.end();
+    return;
+  }
+
+
+  if (url.pathname === "/api/services") {
+    const user = readSession(request);
+    if (!user || !readAccessList().includes(user.id)) {
+      sendJson(response, 401, { error: "Unauthorized" });
+      return;
+    }
+    try {
+      await handleServicesApi(request, response, user);
+    } catch (error) {
+      console.error("Services API failed:", error.message);
+      sendJson(response, error.status || 500, { error: error.status ? error.message : "サービス操作に失敗しました。" });
+    }
     return;
   }
 
