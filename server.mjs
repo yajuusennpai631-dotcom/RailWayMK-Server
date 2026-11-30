@@ -1336,7 +1336,7 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
       return;
     }
     const result = await railwayGraphql(
-      "mutation rollback($id: String!) { deploymentRollback(id: $id) }",
+      "mutation rollback($id: String!) { deploymentRollback(id: $id) { id status } }",
       { id: deploymentId },
     );
     if (!result.deploymentRollback?.id) {
