@@ -7,6 +7,7 @@ type Deployment = { id: string; status: string; createdAt: string; url?: string 
 type LogLine = { timestamp: string; message: string; severity?: string };
 type DomainEntry = { id: string; domain: string; targetPort?: number | null; status?: { verificationToken?: string; certificateStatus?: string; dnsRecords?: { hostlabel: string; requiredValue: string; status: string }[] } };
 type Metrics = { cpuCores: number | null; cpuPercentOfLimit: number | null; memoryMB: number | null; memoryPercentOfLimit: number | null };
+type MetricSample = { at: string; cpuCores: number | null; memoryMB: number | null };
 type HealthCheck = { ok: boolean; skipped?: boolean; statusCode: number | null; latencyMs: number; checkedAt: string; error?: string };
 type GitHubRepo = { fullName: string; defaultBranch: string; private: boolean; htmlUrl: string };
 type UploadTracking = { baselineDeploymentId: string | null; startedAt: number; deploymentId: string | null; status: string; details?: string[] };
@@ -18,10 +19,40 @@ async function api(path: string, init?: RequestInit) {
   return data;
 }
 
+function MetricHistoryChart({ title, unit, limit, field, samples }: {
+  title: string;
+  unit: string;
+  limit: number;
+  field: "cpuCores" | "memoryMB";
+  samples: MetricSample[];
+}) {
+  const values = samples.map(sample => sample[field]).filter((value): value is number => value !== null && Number.isFinite(value));
+  const maxValue = Math.max(limit, ...values, 1) * 1.15;
+  const points = samples.flatMap((sample, index) => {
+    const value = sample[field];
+    if (value === null || !Number.isFinite(value)) return [];
+    const x = samples.length <= 1 ? 300 : 24 + index / (samples.length - 1) * 552;
+    const y = 128 - value / maxValue * 100;
+    return [`${x.toFixed(1)},${y.toFixed(1)}`];
+  }).join(" ");
+  const thresholdY = 128 - limit / maxValue * 100;
+  const latest = samples.length ? samples[samples.length - 1][field] : null;
+  return <section className="metric-history-card">
+    <div className="metric-history-heading"><strong>{title}</strong><span>{latest === null ? "—" : latest.toFixed(1) + " " + unit}</span></div>
+    {points ? <svg viewBox="0 0 600 160" role="img" aria-label={title + "の過去7日間の推移"}>
+      <line x1="24" y1="128" x2="576" y2="128" stroke="var(--line-strong)" strokeWidth="1" />
+      <line x1="24" y1={thresholdY} x2="576" y2={thresholdY} stroke="var(--warning)" strokeWidth="1.5" strokeDasharray="5 5" />
+      <polyline points={points} fill="none" stroke="var(--success)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg> : <div className="metric-history-empty">履歴データはまだありません</div>}
+    <div className="metric-history-footer"><span>上限 {limit} {unit}</span><span>{samples.length} samples</span></div>
+  </section>;
+}
+
 export default function ServiceTools({ service, notify, onChanged }: { service: ServiceRef; notify: (message: string) => void; onChanged: () => void }) {
   const base = "/api/services/" + service.id;
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [metricHistory, setMetricHistory] = useState<MetricSample[]>([]);
   const [health, setHealth] = useState<HealthCheck | null>(null);
   const [healthChecking, setHealthChecking] = useState(false);
   const [envFile, setEnvFile] = useState<File | null>(null);
@@ -62,6 +93,11 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     setMetrics(data.metrics);
   }, [base]);
 
+  const loadMetricHistory = useCallback(async () => {
+    const data = await api(base + "/metrics-history");
+    setMetricHistory(data.history || []);
+  }, [base]);
+
   const loadLogs = useCallback(async () => {
     const data = await api(base + "/logs?stream=" + stream);
     setLogs(data.logs || []);
@@ -91,8 +127,8 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
 
   useEffect(() => {
     setNewName(service.name);
-    void Promise.allSettled([loadDeployments(), loadMetrics(), loadHealthStatus(), loadVariables(), loadDomains(), loadGitHub()]);
-  }, [service.id, service.name, loadDeployments, loadMetrics, loadHealthStatus, loadVariables, loadDomains, loadGitHub]);
+    void Promise.allSettled([loadDeployments(), loadMetrics(), loadMetricHistory(), loadHealthStatus(), loadVariables(), loadDomains(), loadGitHub()]);
+  }, [service.id, service.name, loadDeployments, loadMetrics, loadMetricHistory, loadHealthStatus, loadVariables, loadDomains, loadGitHub]);
 
   useEffect(() => {
     if (tab !== "logs") return;
@@ -454,11 +490,16 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
       <p className="tools-note">GitHub OAuthは利用者のリポジトリアクセス確認に使用します。RailwayのserviceConnectはRailway側に接続済みのGitHubアカウントを使うため、Railway側にも対象リポジトリへのアクセス許可が必要です。OAuthだけでRailwayの接続権限を代替するものではありません。</p>
     </div>}
     {tab === "metrics" && <div className="tools-content">
-      <div className="tools-heading"><div><h3>リソース・稼働監視</h3><p>直近1時間の最新リソース値と、公開URLへの接続確認です。</p></div><div className="tools-actions"><button className="secondary-button" disabled={healthChecking} onClick={() => void checkHealth()}>{healthChecking ? "確認中..." : "接続確認"}</button><button className="secondary-button" onClick={() => void loadMetrics()}><RefreshCw size={14} /> 更新</button></div></div>
+      <div className="tools-heading"><div><h3>リソース・稼働監視</h3><p>最新値と過去7日間のリソース推移、公開URLへの接続確認です。</p></div><div className="tools-actions"><button className="secondary-button" disabled={healthChecking} onClick={() => void checkHealth()}>{healthChecking ? "確認中..." : "接続確認"}</button><button className="secondary-button" onClick={() => void Promise.all([loadMetrics(), loadMetricHistory()]).catch(() => notify("メトリクスを更新できませんでした。"))}><RefreshCw size={14} /> 更新</button></div></div>
       <div className="tools-metric-grid">
         <div><small>CPU / 0.25 vCPU</small><strong>{metrics?.cpuCores == null ? "—" : metrics.cpuCores.toFixed(3) + " vCPU"}</strong><span>{metrics?.cpuPercentOfLimit == null ? "未取得" : metrics.cpuPercentOfLimit + "% of limit"}</span></div>
         <div><small>Memory / 256 MB</small><strong>{metrics?.memoryMB == null ? "—" : metrics.memoryMB.toFixed(1) + " MB"}</strong><span>{metrics?.memoryPercentOfLimit == null ? "未取得" : metrics.memoryPercentOfLimit + "% of limit"}</span></div>
       </div>
+      <div className="metric-history-grid">
+        <MetricHistoryChart title="CPU使用量" unit="vCPU" limit={0.25} field="cpuCores" samples={metricHistory} />
+        <MetricHistoryChart title="メモリ使用量" unit="MB" limit={256} field="memoryMB" samples={metricHistory} />
+      </div>
+      <p className="tools-note">履歴は約5分間隔で記録し、直近7日分を保持します。監視開始前の期間は表示されません。</p>
       <div className="tools-list-row">
         <div><strong>公開URLの接続状態</strong><small>{health ? health.ok ? "正常応答 · HTTP " + health.statusCode : health.error || (health.statusCode ? "HTTP " + health.statusCode : "応答なし") : "まだ接続確認を実行していません。"}</small>{health && <small>{new Date(health.checkedAt).toLocaleString("ja-JP")} · {health.latencyMs} ms</small>}</div>
         <strong>{health ? health.skipped ? "対象外" : health.ok ? "正常" : "異常" : "未確認"}</strong>

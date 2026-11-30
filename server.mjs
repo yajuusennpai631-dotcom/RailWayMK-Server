@@ -672,12 +672,32 @@ async function monitorServices() {
       for (const service of store.services) {
         try {
           const metrics = await serviceMetrics(service.id);
-          if (metrics.cpuCores == null || metrics.memoryMB == null) continue;
-          const over = metrics.cpuCores > RESOURCE_LIMITS.cpuCores || metrics.memoryMB > RESOURCE_LIMITS.memoryMB;
           const state = store.monitoring[service.id] || {
-            overLimitSince: null, warningQueued: false, autoStopped: false, lastMetrics: null,
+            overLimitSince: null, warningQueued: false, autoStopped: false, lastMetrics: null, history: [],
           };
+          state.history ||= [];
+          const now = Date.now();
+          const lastSampleAt = state.history.length ? Date.parse(state.history[state.history.length - 1].at) : 0;
+          if (!Number.isFinite(lastSampleAt) || now - lastSampleAt >= 5 * 60 * 1000) {
+            state.history.push({
+              at: new Date(now).toISOString(),
+              cpuCores: metrics.cpuCores,
+              memoryMB: metrics.memoryMB,
+            });
+            if (state.history.length > 2016) state.history = state.history.slice(-2016);
+            changed = true;
+          }
           state.lastMetrics = metrics;
+          store.monitoring[service.id] = state;
+          changed = true;
+          if (metrics.cpuCores == null || metrics.memoryMB == null) {
+            if (state.overLimitSince && !state.autoStopped) {
+              state.overLimitSince = null;
+              state.warningQueued = false;
+            }
+            continue;
+          }
+          const over = metrics.cpuCores > RESOURCE_LIMITS.cpuCores || metrics.memoryMB > RESOURCE_LIMITS.memoryMB;
           if (over) {
             if (!state.overLimitSince) {
               state.overLimitSince = new Date().toISOString();
@@ -980,6 +1000,12 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
 
   if (request.method === "GET" && suffix === "metrics") {
     sendJson(response, 200, { metrics: await serviceMetrics(serviceId), limits: { memoryMB: 256, cpuCores: 0.25 } });
+    return;
+  }
+
+  if (request.method === "GET" && suffix === "metrics-history") {
+    const history = readPlatformStore().monitoring[serviceId]?.history || [];
+    sendJson(response, 200, { history, sampleIntervalMinutes: 5, retentionDays: 7 });
     return;
   }
 
@@ -1433,7 +1459,7 @@ async function handle(request, response) {
     return;
   }
 
-  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|health-check|health-status|logs|variables(?:\/import)?|domains|source|deploy|restart|stop|redeploy|rollback|cancel|template|settings|upload)$/);
+  const ownedApiMatch = url.pathname.match(/^\/api\/services\/([0-9a-f-]{36})\/(deployments|metrics|metrics-history|health-check|health-status|logs|variables(?:\/import)?|domains|source|deploy|restart|stop|redeploy|rollback|cancel|template|settings|upload)$/);
   if (ownedApiMatch) {
     const user = readSession(request);
     if (!user || !readAccessList().includes(user.id)) {

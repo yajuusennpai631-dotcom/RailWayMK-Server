@@ -592,3 +592,14 @@ tbody tr:hover{background:var(--surface-hover)}
 .nav-item:focus-visible,.primary-button:focus-visible,.secondary-button:focus-visible,.text-button:focus-visible,.icon-button:focus-visible,.tools-tab:focus-visible,.github-file-row:focus-visible{outline:2px solid var(--focus,#d7e5ed);outline-offset:2px}
 tbody tr:focus-visible{outline:2px solid var(--focus,#d7e5ed);outline-offset:-2px;background:var(--surface-hover,#252b30)}
 @media(hover:hover){.table-panel tbody tr:hover{background:var(--surface-hover,#252b30)}}
+
+
+.metric-history-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
+.metric-history-card{min-width:0;padding:15px;border:1px solid var(--line);border-radius:10px;background:var(--surface-raised)}
+.metric-history-heading,.metric-history-footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.metric-history-heading strong{font-size:12px}
+.metric-history-heading span{font:12px ui-monospace,monospace;color:var(--text)}
+.metric-history-card svg{display:block;width:100%;height:auto;margin:12px 0 5px;overflow:visible}
+.metric-history-empty{display:grid;place-items:center;min-height:92px;color:var(--muted);font-size:12px}
+.metric-history-footer{color:var(--muted);font-size:10px}
+@media(max-width:760px){.metric-history-grid{grid-template-columns:1fr}}
