@@ -577,3 +577,18 @@ tbody tr:hover{background:var(--surface-hover)}
 .template-deploy-panel select{min-height:42px;padding:9px 11px;border:1px solid var(--line-strong);border-radius:8px;background:#121719;color:var(--text)}
 .env-import-panel .zip-file-picker{width:fit-content;max-width:100%}
 @media(max-width:520px){.template-deploy-panel,.env-import-panel{padding:14px}.env-import-panel .zip-file-picker{width:100%}}
+
+
+/* Dashboard usability refinements */
+.status-online{color:var(--success,#8fc9a4)}
+.status-online>span{background:var(--success,#8fc9a4);box-shadow:0 0 7px #8fc9a455}
+.status-deploying{color:var(--warning,#e3bd78)}
+.status-deploying>span{background:var(--warning,#e3bd78);animation:soft-pulse 1.6s ease-in-out infinite}
+.status-unknown{color:var(--muted,#9aa5ac)}
+.status-unknown>span{background:var(--muted,#9aa5ac)}
+.status-not-deployed{color:var(--subtle,#77838b)}
+.status-not-deployed>span{background:var(--subtle,#77838b)}
+.primary-button:disabled,.secondary-button:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
+.nav-item:focus-visible,.primary-button:focus-visible,.secondary-button:focus-visible,.text-button:focus-visible,.icon-button:focus-visible,.tools-tab:focus-visible,.github-file-row:focus-visible{outline:2px solid var(--focus,#d7e5ed);outline-offset:2px}
+tbody tr:focus-visible{outline:2px solid var(--focus,#d7e5ed);outline-offset:-2px;background:var(--surface-hover,#252b30)}
+@media(hover:hover){.table-panel tbody tr:hover{background:var(--surface-hover,#252b30)}}

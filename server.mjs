@@ -180,10 +180,35 @@ async function handleServicesApi(request, response, user) {
   if (request.method === "GET") {
     const store = readPlatformStore();
     const services = store.services.filter(item => item.ownerId === user.id);
+    const summaries = await Promise.all(services.map(async service => {
+      const [deploymentResult, metricsResult] = await Promise.allSettled([
+        latestDeployments(service.id, 1),
+        serviceMetrics(service.id),
+      ]);
+      const deployment = deploymentResult.status === "fulfilled" ? deploymentResult.value[0] || null : null;
+      const metrics = metricsResult.status === "fulfilled" ? metricsResult.value : null;
+      let status = "Unknown";
+      if (deploymentResult.status === "fulfilled") {
+        if (!deployment) status = "Not deployed";
+        else if (deployment.status === "SUCCESS") status = "Online";
+        else if (["STOPPED", "SLEEPING", "REMOVED"].includes(deployment.status)) status = "Stopped";
+        else if (["BUILDING", "DEPLOYING", "INITIALIZING", "QUEUED", "WAITING", "NEEDS_APPROVAL"].includes(deployment.status)) status = "Deploying";
+        else if (["FAILED", "CRASHED"].includes(deployment.status)) status = "Warning";
+      }
+      return {
+        id: service.id,
+        name: service.name,
+        type: service.type,
+        createdAt: service.createdAt,
+        status,
+        deploymentStatus: deployment?.status || null,
+        cpu: metrics?.cpuPercentOfLimit ?? null,
+        cpuCores: metrics?.cpuCores ?? null,
+        memory: metrics?.memoryMB ?? null,
+      };
+    }));
     sendJson(response, 200, {
-      services: services.map(({ id, name, type, createdAt }) => ({
-        id, name, type, createdAt, status: "Unknown", cpu: null, memory: null,
-      })),
+      services: summaries,
       quota: {
         website: services.filter(item => item.type === "Website").length,
         bot: services.filter(item => item.type === "Discord Bot").length,

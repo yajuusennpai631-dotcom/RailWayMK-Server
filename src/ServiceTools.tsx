@@ -91,8 +91,13 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
 
   useEffect(() => {
     setNewName(service.name);
-    void Promise.allSettled([loadDeployments(), loadMetrics(), loadHealthStatus(), loadLogs(), loadVariables(), loadDomains(), loadGitHub()]);
+    void Promise.allSettled([loadDeployments(), loadMetrics(), loadHealthStatus(), loadVariables(), loadDomains(), loadGitHub()]);
   }, [service.id, service.name, loadDeployments, loadMetrics, loadHealthStatus, loadLogs, loadVariables, loadDomains, loadGitHub]);
+
+  useEffect(() => {
+    if (tab !== "logs") return;
+    void loadLogs().catch(() => notify("ログを取得できませんでした。"));
+  }, [tab, loadLogs]);
 
   useEffect(() => {
     const timer = window.setInterval(() => void loadHealthStatus().catch(() => undefined), 60000);
@@ -459,10 +464,10 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
         <strong>{health ? health.skipped ? "対象外" : health.ok ? "正常" : "異常" : "未確認"}</strong>
       </div>
       <p className="tools-note">自動確認は約5分間隔で実行します。Railwayが発行した *.up.railway.app のHTTPS公開URLのみを確認します。最終確認: {health ? new Date(health.checkedAt).toLocaleString("ja-JP") : "まだありません"}。</p>
-      <p className="tools-note">現在は監視表示のみです。閾値超過時の自動停止は、誤停止防止の猶予判定・通知・監視ワーカーを追加してから有効化します。</p>
+      <p className="tools-note">リソース監視は約1分間隔で最新メトリクスを確認します。CPU 0.25 vCPUまたはメモリ256 MBを超えた状態が継続すると警告し、12時間以内に回復しない場合は自動停止します。メトリクスを取得できない場合は判定を保留します。</p>
     </div>}
     {tab === "logs" && <div className="tools-content">
-      <div className="tools-heading"><div><h3>ログ</h3><p>最新デプロイのログを表示します。</p></div><button className="secondary-button" onClick={() => void loadLogs()}><RefreshCw size={14} /> 更新</button></div>
+      <div className="tools-heading"><div><h3>ログ</h3><p>最新デプロイのログを表示します。</p></div><button className="secondary-button" onClick={() => void loadLogs().catch(() => notify("ログを取得できませんでした。"))}><RefreshCw size={14} /> 更新</button></div>
       <div className="tools-actions"><button className={stream === "deploy" ? "secondary-button selected" : "secondary-button"} onClick={() => setStream("deploy")}>実行ログ</button><button className={stream === "build" ? "secondary-button selected" : "secondary-button"} onClick={() => setStream("build")}>ビルドログ</button></div>
       <div className="tools-log">{logs.map((line, index) => <div key={index}><time>{new Date(line.timestamp).toLocaleTimeString("ja-JP")}</time><span>{line.severity || "INFO"}</span><code>{line.message}</code></div>)}{logs.length === 0 && <p>ログはありません。</p>}</div>
     </div>}
