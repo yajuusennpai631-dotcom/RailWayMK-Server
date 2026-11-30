@@ -690,7 +690,13 @@ async function monitorServices() {
           state.lastMetrics = metrics;
           store.monitoring[service.id] = state;
           changed = true;
-          if (metrics.cpuCores == null || metrics.memoryMB == null) continue;
+          if (metrics.cpuCores == null || metrics.memoryMB == null) {
+            if (state.overLimitSince && !state.autoStopped) {
+              state.overLimitSince = null;
+              state.warningQueued = false;
+            }
+            continue;
+          }
           const over = metrics.cpuCores > RESOURCE_LIMITS.cpuCores || metrics.memoryMB > RESOURCE_LIMITS.memoryMB;
           if (over) {
             if (!state.overLimitSince) {
