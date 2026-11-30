@@ -45,6 +45,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<"Website" | "Discord Bot">("Website");
+  const [sourceFiles, setSourceFiles] = useState<File[]>([]);
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -139,10 +140,26 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "サービスを作成できませんでした。");
+      let uploadMessage = "空のサービスを作成しました。";
+      if (sourceFiles.length) {
+        const isZip = sourceFiles.length === 1 && sourceFiles[0].name.toLowerCase().endsWith(".zip");
+        const form = new FormData();
+        for (const file of sourceFiles) form.append("files", file, file.name);
+        const uploadResponse = await fetch(`/api/services/${data.service.id}/${isZip ? "upload" : "files"}`, {
+          method: "POST",
+          headers: isZip ? { "Content-Type": "application/zip" } : undefined,
+          body: isZip ? sourceFiles[0] : form,
+        });
+        const uploadData = await uploadResponse.json();
+        if (!uploadResponse.ok) throw new Error(uploadData.error || "サービスは作成されましたが、ソースコードの登録に失敗しました。");
+        uploadMessage = "サービスを作成し、ソースコードをRailwayへ送信しました。デプロイ履歴で状態を確認できます。";
+      }
       setNewName("");
+      setSourceFiles([]);
       await loadServices();
+      setSelected(data.service.id);
       setPage("projects");
-      notify("空のサービスを作成しました。ソースコードはサービス詳細のGitHubタブから接続してください。");
+      notify(uploadMessage);
     } catch (error) {
       notify(error instanceof Error ? error.message : "サービスを作成できませんでした。");
     } finally {
@@ -254,8 +271,8 @@ export default function App() {
                 <label>サービス名<input required maxLength={48} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="例：My Discord Bot" /></label>
                 <label>サービスの種類<select value={newType} onChange={(event) => setNewType(event.target.value as "Website" | "Discord Bot")}><option value="Website">Webサイト / Webアプリ</option><option value="Discord Bot">Discord Bot</option></select></label>
                 <div className="notice-box"><ShieldCheck size={17} /><span>Webサイト {quota.website}/{quota.websiteLimit}、Bot {quota.bot}/{quota.botLimit}、合計 {services.length}/{quota.totalLimit}。利用者ごとに上限を強制します。</span></div>
-                <div className="upload-placeholder"><UploadCloud size={25} /><strong>ソースコードの登録</strong><span>サービス作成後、詳細画面の「デプロイ」タブからZIPを直接アップロードできます。</span><small>GitHubリポジトリを接続して自動デプロイする方法も利用できます。</small><button type="button" className="secondary-button" onClick={() => go("github")}><GitBranch size={14} /> GitHub連携を開く</button></div>
-                <div className="form-footer"><span>Projectは増やさず、Serviceだけを追加します。</span><button className="primary-button" type="submit" disabled={creating || services.length >= quota.totalLimit || (newType === "Website" ? quota.website >= quota.websiteLimit : quota.bot >= quota.botLimit)}><Plus size={16} /> {creating ? "作成中..." : "サービスを作成"}</button></div>
+                <div className="upload-placeholder"><UploadCloud size={25} /><strong>ソースコードの登録（任意）</strong><span>ZIPまたは複数の通常ファイルを、サービス作成と同時にアップロードできます。</span><label className="create-file-picker">ZIP / ファイルを選択<input type="file" multiple accept=".zip,application/zip,*/*" onChange={event => setSourceFiles(Array.from(event.target.files || []))} /></label><small>{sourceFiles.length ? sourceFiles.map(file => file.name).join("、") : "ZIPは1つだけ選択してください。通常ファイルは複数選択できます。最大20 MB。"}</small><small>GitHubリポジトリを接続して自動デプロイする方法も利用できます。</small><button type="button" className="secondary-button" onClick={() => go("github")}><GitBranch size={14} /> GitHub連携を開く</button></div>
+                <div className="form-footer"><span>Projectは増やさず、Serviceだけを追加します。</span><button className="primary-button" type="submit" disabled={creating || services.length >= quota.totalLimit || (newType === "Website" ? quota.website >= quota.websiteLimit : quota.bot >= quota.botLimit) || sourceFiles.some(file => file.size > 20 * 1024 * 1024) || sourceFiles.reduce((sum, file) => sum + file.size, 0) > 20 * 1024 * 1024 || (sourceFiles.filter(file => file.name.toLowerCase().endsWith(".zip")).length > 0 && sourceFiles.length !== 1)}><Plus size={16} /> {creating ? "作成中..." : "サービスを作成"}</button></div>
               </form>
             </section>
           ) : page === "github" ? (
