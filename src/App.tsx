@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 
 type Page = "overview" | "projects" | "create" | "logs" | "settings" | "admin" | "github";
-type ServiceStatus = "Online" | "Stopped" | "Warning" | "Unknown" | "Not deployed";
+type ServiceStatus = "Online" | "Stopped" | "Warning" | "Deploying" | "Unknown" | "Not deployed";
 type Service = {
   id: string;
   name: string;
@@ -17,6 +17,7 @@ type Service = {
   status: ServiceStatus;
   memory: number | null;
   cpu: number | null;
+  cpuCores: number | null;
   updated: string;
 };
 type Quota = { website: number; bot: number; websiteLimit: number; botLimit: number; totalLimit: number };
@@ -48,6 +49,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [accountName, setAccountName] = useState("Discord Account");
 
   function notify(message: string) {
     setNotice(message);
@@ -74,6 +76,11 @@ export default function App() {
 
   useEffect(() => {
     void loadServices();
+    void fetch("/api/session").then(async response => {
+      if (!response.ok) throw new Error("session unavailable");
+      const data = await response.json();
+      if (typeof data.user?.username === "string" && data.user.username) setAccountName(data.user.username);
+    }).catch(() => setAccountName("アカウント情報を取得できません"));
   }, []);
 
   const filtered = useMemo(
@@ -82,6 +89,10 @@ export default function App() {
   );
   const activeService = services.find((service) => service.id === selected);
   const online = services.filter((service) => service.status === "Online").length;
+  const measuredCpu = services.filter((service) => service.cpuCores !== null);
+  const measuredMemory = services.filter((service) => service.memory !== null);
+  const totalCpuCores = measuredCpu.reduce((sum, service) => sum + (service.cpuCores || 0), 0);
+  const totalMemoryMB = measuredMemory.reduce((sum, service) => sum + (service.memory || 0), 0);
   const pageTitle = activeService?.name ?? ({
     overview: "概要", projects: "サービス", create: "新規作成", logs: "ログ",
     settings: "設定", admin: "運営者管理", github: "GitHub連携",
@@ -164,7 +175,7 @@ export default function App() {
           })}
         </div>
         <div className="sidebar-bottom">
-          <div className="user-profile"><div className="user-avatar">DC</div><div><strong>Discord Account</strong><small>Authorized user</small></div></div>
+          <div className="user-profile"><div className="user-avatar">DC</div><div><strong>{accountName}</strong><small>Discord認証済み</small></div></div>
         </div>
       </aside>
 
@@ -203,9 +214,9 @@ export default function App() {
             <>
               <div className="stats-grid">
                 <StatCard label="登録サービス" value={String(services.length)} suffix={"/ " + quota.totalLimit} icon={Server} detail="あなたが所有するサービス" />
-                <StatCard label="稼働中サービス" value={String(online)} suffix={"/ " + services.length} icon={Activity} detail="Railway状態取得は未接続" />
-                <StatCard label="メモリ使用量" value="—" suffix="" icon={HardDrive} detail="実測メトリクス未取得" />
-                <StatCard label="CPU使用率" value="—" suffix="" icon={Cpu} detail="実測メトリクス未取得" />
+                <StatCard label="稼働中サービス" value={String(online)} suffix={"/ " + services.length} icon={Activity} detail="Railwayデプロイ状態から集計" />
+                <StatCard label="メモリ使用量" value={measuredMemory.length ? totalMemoryMB.toFixed(1) : "—"} suffix=" MB" icon={HardDrive} detail={`${measuredMemory.length}/${services.length} サービスで計測`} />
+                <StatCard label="CPU使用量" value={measuredCpu.length ? totalCpuCores.toFixed(3) : "—"} suffix=" vCPU" icon={Cpu} detail={`${measuredCpu.length}/${services.length} サービスで計測`} />
               </div>
               <div className="section-heading"><div><h2>あなたのサービス</h2><p>同一プロジェクト内の所有サービスのみ表示</p></div><button className="text-button" onClick={() => go("projects")}>すべて表示 <ArrowUpRight size={14} /></button></div>
               <ServiceTable services={services.slice(0, 5)} onSelect={setSelected} />
@@ -236,7 +247,7 @@ export default function App() {
                 <label>サービスの種類<select value={newType} onChange={(event) => setNewType(event.target.value as "Website" | "Discord Bot")}><option value="Website">Webサイト / Webアプリ</option><option value="Discord Bot">Discord Bot</option></select></label>
                 <div className="notice-box"><ShieldCheck size={17} /><span>Webサイト {quota.website}/{quota.websiteLimit}、Bot {quota.bot}/{quota.botLimit}、合計 {services.length}/{quota.totalLimit}。利用者ごとに上限を強制します。</span></div>
                 <div className="upload-placeholder"><UploadCloud size={25} /><strong>ソースコードの登録</strong><span>サービス作成後、詳細画面の「デプロイ」タブからZIPを直接アップロードできます。</span><small>GitHubリポジトリを接続して自動デプロイする方法も利用できます。</small><button type="button" className="secondary-button" onClick={() => go("github")}><GitBranch size={14} /> GitHub連携を開く</button></div>
-                <div className="form-footer"><span>Projectは増やさず、Serviceだけを追加します。</span><button className="primary-button" type="submit" disabled={creating || services.length >= quota.totalLimit}><Plus size={16} /> {creating ? "作成中..." : "サービスを作成"}</button></div>
+                <div className="form-footer"><span>Projectは増やさず、Serviceだけを追加します。</span><button className="primary-button" type="submit" disabled={creating || services.length >= quota.totalLimit || (newType === "Website" ? quota.website >= quota.websiteLimit : quota.bot >= quota.botLimit)}><Plus size={16} /> {creating ? "作成中..." : "サービスを作成"}</button></div>
               </form>
             </section>
           ) : page === "github" ? (
@@ -413,7 +424,7 @@ function StatCard({ label, value, suffix, icon: Icon, detail }: { label: string;
 
 function ServiceTable({ services, onSelect }: { services: Service[]; onSelect: (id: string) => void }) {
   return <div className="panel table-panel"><div className="table-wrap"><table><thead><tr><th>サービス</th><th>ステータス</th><th>CPU</th><th>メモリ</th><th>作成日時</th><th /></tr></thead><tbody>{services.map((service) => (
-    <tr key={service.id} onClick={() => onSelect(service.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter") onSelect(service.id); }}>
+    <tr key={service.id} role="button" aria-label={`${service.name} の詳細を開く`} onClick={() => onSelect(service.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(service.id); } }}>
       <td><div className="service-name"><span className="service-icon">{service.type === "Website" ? <Globe2 size={17} /> : <Bot size={17} />}</span><div><strong>{service.name}</strong><small>{service.runtime} · {service.type}</small></div></div></td>
       <td><Status status={service.status} /></td><td className="numeric">{service.cpu === null ? "—" : service.cpu + "%"}</td><td className="numeric">{service.memory === null ? "—" : service.memory + " MB"}</td><td className="muted-cell">{service.updated}</td><td><span className="row-action"><ArrowUpRight size={16} /></span></td>
     </tr>
