@@ -541,7 +541,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     {tab === "settings" && <div className="tools-content">
       <div className="tools-heading"><div><h3>サービス設定</h3><p>所有サービスの表示名を変更できます。</p></div><Clock3 size={19} /></div>
       <form className="tools-form" onSubmit={renameService}><label>サービス名<input required maxLength={48} value={newName} onChange={e => setNewName(e.target.value)} /></label><button className="primary-button" disabled={busy || !newName.trim()}>名前を保存</button></form>
-      <p className="tools-note">ドメイン編集とZIPファイルからの直接デプロイは、Railway APIのアップロード経路を確認したうえで別途実装します。</p>
+      <p className="tools-note">このタブではサービスの表示名を変更できます。ドメインの追加・削除は「ドメイン」、ソースコードの更新は「デプロイ」タブから操作してください。</p>
     </div>}
   </section>;
 }

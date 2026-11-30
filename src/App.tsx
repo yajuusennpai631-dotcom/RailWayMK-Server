@@ -4,7 +4,7 @@ import ServiceTools from "./ServiceTools";
 import AdminPanel from "./AdminPanel";
 import {
   Activity, ArrowUpRight, Bot, Cpu, FileText, Folder, Globe2, GitBranch, HardDrive, LayoutDashboard,
-  Menu, Plus, Search, Server, Settings, ShieldCheck, TerminalSquare, UploadCloud, X, Users,
+  Menu, Plus, Search, Server, Settings, ShieldCheck, TerminalSquare, UploadCloud, X, Users, RefreshCw,
 } from "lucide-react";
 
 type Page = "overview" | "projects" | "create" | "logs" | "settings" | "admin" | "github";
@@ -47,6 +47,7 @@ export default function App() {
   const [newType, setNewType] = useState<"Website" | "Discord Bot">("Website");
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [accountName, setAccountName] = useState("Discord Account");
@@ -57,6 +58,7 @@ export default function App() {
   }
 
   async function loadServices() {
+    setRefreshing(true);
     try {
       const response = await fetch("/api/services");
       const data = await response.json();
@@ -71,16 +73,19 @@ export default function App() {
       notify(error instanceof Error ? error.message : "サービス一覧を取得できませんでした。");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }
 
   useEffect(() => {
     void loadServices();
+    const refreshTimer = window.setInterval(() => void loadServices(), 60000);
     void fetch("/api/session").then(async response => {
       if (!response.ok) throw new Error("session unavailable");
       const data = await response.json();
       if (typeof data.user?.username === "string" && data.user.username) setAccountName(data.user.username);
     }).catch(() => setAccountName("アカウント情報を取得できません"));
+    return () => window.clearInterval(refreshTimer);
   }, []);
 
   const filtered = useMemo(
@@ -194,7 +199,10 @@ export default function App() {
         <div className="content">
           <div className="page-heading">
             <div><div className="eyebrow">HOSTING CONTROL</div><h1>{pageTitle}</h1><p>1つのRailwayプロジェクトを利用者ごとに分離して共有します。</p></div>
-            <button className="primary-button" onClick={() => go("create")}><Plus size={16} /> 新規サービス</button>
+            <div className="page-heading-actions">
+              <button className="secondary-button" disabled={refreshing} onClick={() => void loadServices()}><RefreshCw size={15} className={refreshing ? "refresh-icon spinning" : "refresh-icon"} /> 更新</button>
+              <button className="primary-button" onClick={() => go("create")}><Plus size={16} /> 新規サービス</button>
+            </div>
           </div>
 
           {activeService ? (

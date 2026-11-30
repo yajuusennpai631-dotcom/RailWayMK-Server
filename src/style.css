@@ -603,3 +603,8 @@ tbody tr:focus-visible{outline:2px solid var(--focus,#d7e5ed);outline-offset:-2p
 .metric-history-empty{display:grid;place-items:center;min-height:92px;color:var(--muted);font-size:12px}
 .metric-history-footer{color:var(--muted);font-size:10px}
 @media(max-width:760px){.metric-history-grid{grid-template-columns:1fr}}
+
+
+.page-heading-actions{display:flex;align-items:center;gap:9px;flex-shrink:0}
+.refresh-icon.spinning{animation:spin .8s linear infinite}
+@media(max-width:760px){.page-heading-actions{width:100%;flex-wrap:wrap}.page-heading-actions .primary-button{align-self:flex-start}}
