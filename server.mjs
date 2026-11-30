@@ -1726,6 +1726,17 @@ async function handle(request, response) {
     return;
   }
 
+  if (request.headers["user-agent"]?.includes("Discordbot/") && (url.pathname === "/" || url.pathname === "/index.html")) {
+    response.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "public, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    createReadStream(join(root, "index.html")).pipe(response);
+    return;
+  }
+
   const user = readSession(request);
   if (!user || !readAccessList().includes(user.id)) {
     if (url.pathname === "/login") sendLogin(response);
