@@ -611,3 +611,8 @@ tbody tr:focus-visible{outline:2px solid var(--focus,#d7e5ed);outline-offset:-2p
 .page-heading-actions{display:flex;align-items:center;gap:9px;flex-shrink:0}
 .refresh-icon.spinning{animation:spin .8s linear infinite}
 @media(max-width:760px){.page-heading-actions{width:100%;flex-wrap:wrap}.page-heading-actions .primary-button{align-self:flex-start}}
+
+
+.create-file-picker{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%;padding:12px;border:1px dashed var(--line-strong);border-radius:8px;background:#151a1d;color:var(--text);font-size:12px;cursor:pointer}
+.create-file-picker input{width:100%;height:auto;padding:0;border:0;background:transparent;color:var(--text-secondary);font-size:11px}
+.create-file-picker:focus-within{outline:2px solid var(--focus);outline-offset:2px}

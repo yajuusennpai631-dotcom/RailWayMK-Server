@@ -929,6 +929,84 @@ async function deployUploadedZip(request, response, user, serviceId, projectId, 
   }
 }
 
+async function deployUploadedFiles(request, response, user, serviceId, projectId, environmentId) {
+  if (request.method !== "POST") { response.writeHead(405, { Allow: "POST" }).end(); return; }
+  const origin = request.headers.origin;
+  const host = request.headers.host;
+  if (!origin || !host || new URL(origin).host !== host) { sendJson(response, 403, { error: "不正なアップロード要求です。" }); return; }
+  const contentType = String(request.headers["content-type"] || "");
+  const boundary = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i)?.slice(1).find(Boolean);
+  if (!contentType.toLowerCase().startsWith("multipart/form-data") || !boundary || boundary.length > 200) { sendJson(response, 415, { error: "ファイルを選択してください。" }); return; }
+  const contentLength = Number(request.headers["content-length"] || 0);
+  if (contentLength > maxZipBytes) { sendJson(response, 413, { error: "ファイル合計は20 MB以下にしてください。" }); return; }
+  if (uploadInProgress) { sendJson(response, 429, { error: "別のアップロード処理中です。完了してから再試行してください。" }); return; }
+  uploadInProgress = true;
+  let temporaryDir;
+  try {
+    const chunks = [];
+    let totalBytes = 0;
+    for await (const chunk of request) {
+      totalBytes += chunk.length;
+      if (totalBytes > maxZipBytes) throw uploadError("ファイル合計は20 MB以下にしてください。", 413);
+      chunks.push(chunk);
+    }
+    const body = Buffer.concat(chunks);
+    const delimiter = Buffer.from("--" + boundary);
+    const sourceDir = await mkdtemp(join(tmpdir(), "railwaymk-files-"));
+    temporaryDir = sourceDir;
+    let cursor = 0;
+    let count = 0;
+    while (true) {
+      const start = body.indexOf(delimiter, cursor);
+      if (start < 0) break;
+      const headerStart = start + delimiter.length;
+      if (body.subarray(headerStart, headerStart + 2).toString() === "--") break;
+      const headersEnd = body.indexOf(Buffer.from("\r\n\r\n"), headerStart);
+      if (headersEnd < 0) throw uploadError("アップロード形式が不正です。", 400);
+      const headerText = body.subarray(headerStart, headersEnd).toString("utf8");
+      const disposition = headerText.match(/content-disposition:\s*form-data;[^\r\n]*name="files";[^\r\n]*filename="([^"]+)"/i);
+      const next = body.indexOf(delimiter, headersEnd + 4);
+      if (next < 0) throw uploadError("アップロード形式が不正です。", 400);
+      if (disposition) {
+        count++;
+        if (count > maxZipEntries) throw uploadError("ファイルは1000件以下にしてください。", 413);
+        const rawName = disposition[1].replace(/\\/g, "/");
+        const relativeName = rawName;
+        if (relativeName.startsWith("/")) throw uploadError("絶対パスは登録できません。", 400);
+        const segments = relativeName.split("/");
+        if (!relativeName || relativeName.length > 240 || segments.some(part => !part || part === "." || part === "..") || /^[A-Za-z]:/.test(relativeName)) throw uploadError("ファイルパスが不正です。", 400);
+        const target = resolve(sourceDir, relativeName);
+        if (target !== sourceDir && !target.startsWith(sourceDir + sep)) throw uploadError("ファイルパスが不正です。", 400);
+        const fileData = body.subarray(headersEnd + 4, next - 2);
+        if (!fileData.length) throw uploadError("空のファイルは登録できません。", 400);
+        await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+        writeFileSync(target, fileData, { flag: "wx", mode: 0o600 });
+      }
+      cursor = next;
+    }
+    if (!count) throw uploadError("アップロードするファイルがありません。", 400);
+    const cliEnv = { ...process.env };
+    delete cliEnv.RAILWAY_TOKEN;
+    delete cliEnv.RAILWAY_API_TOKEN;
+    if (process.env.RAILWAY_PROJECT_TOKEN) cliEnv.RAILWAY_TOKEN = process.env.RAILWAY_PROJECT_TOKEN;
+    else if (process.env.RAILWAY_API_TOKEN) cliEnv.RAILWAY_API_TOKEN = process.env.RAILWAY_API_TOKEN;
+    else throw uploadError("Railwayデプロイトークンが設定されていません。", 503);
+    await new Promise((resolveDeploy, rejectDeploy) => {
+      const child = spawn("railway", ["up", "--detach", "--project", projectId, "--environment", environmentId, "--service", ownedService(serviceId, user.id).railwayName, "--message", "Browser file upload"], { cwd: sourceDir, env: cliEnv, stdio: ["ignore", "ignore", "ignore"] });
+      let settled = false;
+      const finish = error => { if (settled) return; settled = true; clearTimeout(timer); if (error) rejectDeploy(error); else resolveDeploy(); };
+      const timer = setTimeout(() => { child.kill("SIGTERM"); finish(uploadError("Railwayへのアップロードがタイムアウトしました。", 504)); }, 180000);
+      child.once("error", () => finish(uploadError("Railway CLIを起動できません。", 503)));
+      child.once("close", code => code === 0 ? finish() : finish(uploadError("Railwayへのデプロイ要求に失敗しました。", 502)));
+    });
+    auditAction(user.id, serviceId, "deployment.files", { files: count, bytes: totalBytes });
+    sendJson(response, 202, { queued: true, files: count, message: "ファイルをRailwayへ送信しました。デプロイ履歴から状態を確認できます。" });
+  } finally {
+    try { if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true }); }
+    finally { uploadInProgress = false; }
+  }
+}
+
 async function deployTemplate(request, response, user, serviceId, projectId, environmentId) {
   if (request.method !== "POST") { response.writeHead(405, { Allow: "POST" }).end(); return; }
   const origin = request.headers.origin;
@@ -978,6 +1056,11 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
 
   if (suffix === "upload") {
     await deployUploadedZip(request, response, user, serviceId, projectId, environmentId);
+    return;
+  }
+
+  if (suffix === "files") {
+    await deployUploadedFiles(request, response, user, serviceId, projectId, environmentId);
     return;
   }
 
