@@ -970,8 +970,9 @@ async function deployUploadedFiles(request, response, user, serviceId, projectId
       if (disposition) {
         count++;
         if (count > maxZipEntries) throw uploadError("ファイルは1000件以下にしてください。", 413);
-        const rawName = disposition[1].replace(/\\\\/g, "/");
-        const relativeName = rawName.replace(/^\/+/, "");
+        const rawName = disposition[1].replace(/\\/g, "/");
+        const relativeName = rawName;
+        if (relativeName.startsWith("/")) throw uploadError("絶対パスは登録できません。", 400);
         const segments = relativeName.split("/");
         if (!relativeName || relativeName.length > 240 || segments.some(part => !part || part === "." || part === "..") || /^[A-Za-z]:/.test(relativeName)) throw uploadError("ファイルパスが不正です。", 400);
         const target = resolve(sourceDir, relativeName);
