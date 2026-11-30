@@ -585,6 +585,15 @@ async function latestDeployments(serviceId, first = 10) {
   return (data.deployments?.edges || []).map(edge => edge.node);
 }
 
+async function latestActiveDeployment(serviceId) {
+  const { projectId, environmentId } = serviceConfig();
+  const data = await railwayGraphql(
+    "query activeDeployment($input: DeploymentListInput!) { deployments(input: $input, first: 1) { edges { node { id status createdAt url } } } }",
+    { input: { projectId, serviceId, environmentId, status: { successfulOnly: true } } },
+  );
+  return data.deployments?.edges?.[0]?.node || null;
+}
+
 async function serviceMetrics(serviceId) {
   const { environmentId } = serviceConfig();
   const startDate = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -1269,35 +1278,47 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
 
   if (request.method === "POST" && suffix === "deploy") {
     const data = await railwayGraphql(
-      "mutation deploy($serviceId: String!, $environmentId: String!) { serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId) }",
-      { serviceId, environmentId },
+      "mutation deploy($input: EnvironmentTriggersDeployInput!) { environmentTriggersDeploy(input: $input) }",
+      { input: { projectId, environmentId, serviceId } },
     );
+    if (data.environmentTriggersDeploy !== true) {
+      sendJson(response, 502, { error: "Railwayがデプロイ要求を受け付けませんでした。" });
+      return;
+    }
     auditAction(user.id, serviceId, "deployment.trigger");
-    sendJson(response, 202, { deploymentId: data.serviceInstanceDeployV2, status: "QUEUED" });
+    sendJson(response, 202, { status: "QUEUED" });
     return;
   }
 
   if (request.method === "POST" && suffix === "restart") {
-    const deployments = await latestDeployments(serviceId, 1);
-    if (!deployments[0]) {
-      sendJson(response, 409, { error: "再起動できるデプロイがありません。" });
+    const deployment = await latestActiveDeployment(serviceId);
+    if (!deployment) {
+      sendJson(response, 409, { error: "再起動できる稼働中のデプロイがありません。" });
       return;
     }
-    await railwayGraphql("mutation restart($id: String!) { deploymentRestart(id: $id) }", { id: deployments[0].id });
-    auditAction(user.id, serviceId, "service.restart");
-    sendJson(response, 202, { restarted: true });
+    const result = await railwayGraphql("mutation restart($id: String!) { deploymentRestart(id: $id) }", { id: deployment.id });
+    if (result.deploymentRestart !== true) {
+      sendJson(response, 502, { error: "Railwayが再起動要求を受け付けませんでした。" });
+      return;
+    }
+    auditAction(user.id, serviceId, "service.restart", { deploymentId: deployment.id });
+    sendJson(response, 202, { restarted: true, deploymentId: deployment.id });
     return;
   }
 
   if (request.method === "POST" && suffix === "stop") {
-    const deployments = await latestDeployments(serviceId, 1);
-    if (!deployments[0] || !["SUCCESS", "CRASHED", "DEPLOYING"].includes(deployments[0].status)) {
-      sendJson(response, 409, { error: "停止できる稼働中デプロイがありません。" });
+    const deployment = await latestActiveDeployment(serviceId);
+    if (!deployment) {
+      sendJson(response, 409, { error: "停止できる稼働中のデプロイがありません。" });
       return;
     }
-    await railwayGraphql("mutation stop($id: String!) { deploymentStop(id: $id) }", { id: deployments[0].id });
-    auditAction(user.id, serviceId, "service.stop");
-    sendJson(response, 202, { stopped: true });
+    const result = await railwayGraphql("mutation stop($id: String!) { deploymentStop(id: $id) }", { id: deployment.id });
+    if (result.deploymentStop !== true) {
+      sendJson(response, 502, { error: "Railwayが停止要求を受け付けませんでした。" });
+      return;
+    }
+    auditAction(user.id, serviceId, "service.stop", { deploymentId: deployment.id });
+    sendJson(response, 202, { stopped: true, deploymentId: deployment.id });
     return;
   }
 
@@ -1318,7 +1339,7 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
       "mutation rollback($id: String!) { deploymentRollback(id: $id) }",
       { id: deploymentId },
     );
-    if (result.deploymentRollback !== true) {
+    if (!result.deploymentRollback?.id) {
       sendJson(response, 502, { error: "Railwayがロールバック要求を受け付けませんでした。" });
       return;
     }
@@ -1340,7 +1361,11 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
       sendJson(response, 409, { error: "このデプロイはキャンセルできません。" });
       return;
     }
-    await railwayGraphql("mutation cancel($id: String!) { deploymentCancel(id: $id) }", { id: deploymentId });
+    const result = await railwayGraphql("mutation cancel($id: String!) { deploymentCancel(id: $id) }", { id: deploymentId });
+    if (result.deploymentCancel !== true) {
+      sendJson(response, 502, { error: "Railwayがキャンセル要求を受け付けませんでした。" });
+      return;
+    }
     auditAction(user.id, serviceId, "deployment.cancel", { targetDeploymentId: deploymentId });
     sendJson(response, 202, { accepted: true, deploymentId });
     return;
@@ -1348,16 +1373,21 @@ async function handleOwnedServiceApi(request, response, user, url, serviceId) {
 
   if (request.method === "POST" && suffix === "redeploy") {
     const deployments = await latestDeployments(serviceId, 1);
-    if (!deployments[0]) {
+    const deployment = deployments[0];
+    if (!deployment || deployment.canRedeploy !== true) {
       sendJson(response, 409, { error: "再デプロイできる履歴がありません。" });
       return;
     }
     const data = await railwayGraphql(
-      "mutation redeploy($serviceId: String!, $environmentId: String!) { serviceInstanceRedeploy(serviceId: $serviceId, environmentId: $environmentId) }",
-      { serviceId, environmentId },
+      "mutation redeploy($id: String!) { deploymentRedeploy(id: $id) { id status } }",
+      { id: deployment.id },
     );
-    auditAction(user.id, serviceId, "deployment.redeploy");
-    sendJson(response, 202, { deploymentId: data.serviceInstanceRedeploy, status: "QUEUED" });
+    if (!data.deploymentRedeploy?.id) {
+      sendJson(response, 502, { error: "Railwayが再デプロイ要求を受け付けませんでした。" });
+      return;
+    }
+    auditAction(user.id, serviceId, "deployment.redeploy", { targetDeploymentId: deployment.id });
+    sendJson(response, 202, { deploymentId: data.deploymentRedeploy.id, status: data.deploymentRedeploy.status });
     return;
   }
 

@@ -206,7 +206,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     try {
       await api(base + "/" + name, { method: "POST", body: "{}" });
       notify(name === "stop" ? "停止処理を要求しました。" : name === "restart" ? "再起動を要求しました。" : name === "redeploy" ? "再デプロイを要求しました。" : "デプロイを要求しました。");
-      await loadDeployments();
+      await loadDeployments().catch(() => notify("操作要求は受け付けられましたが、デプロイ履歴を更新できませんでした。"));
       onChanged();
     } catch (error) {
       notify(error instanceof Error ? error.message : "操作に失敗しました。");
