@@ -571,6 +571,9 @@ tbody tr:hover{background:var(--surface-hover)}
 
 /* Project templates and environment import */
 .template-deploy-panel,.env-import-panel{display:grid;gap:12px;margin:18px 0;padding:17px;border:1px solid var(--line);border-radius:10px;background:var(--surface-raised)}
+.env-protection-notice{display:grid;gap:5px;margin:14px 0;padding:13px 15px;border:1px solid var(--line-strong);border-left:3px solid var(--success);border-radius:8px;background:var(--surface-raised)}
+.env-protection-notice strong{color:var(--text);font-size:12px}
+.env-protection-notice p{margin:0;color:var(--muted);font-size:11px;line-height:1.7}
 .template-deploy-panel h4,.env-import-panel h4{display:flex;align-items:center;gap:8px;margin:0;color:var(--text);font-size:13px}
 .template-deploy-panel p,.env-import-panel p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.7}
 .template-deploy-panel>label{display:grid;gap:7px;color:var(--text-secondary);font-size:12px}

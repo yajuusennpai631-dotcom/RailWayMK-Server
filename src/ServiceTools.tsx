@@ -525,10 +525,6 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
     </div>}
     {tab === "variables" && <div className="tools-content">
       <div className="tools-heading"><div><h3>環境変数・Secret</h3><p>登録済みの値は取得・表示しません。</p></div><Variable size={19} /></div>
-      <section className="env-protection-notice" role="note">
-        <strong>システム管理用の環境変数は保護されています</strong>
-        <p>この画面で操作できるのは、現在選択している利用者サービスの環境変数だけです。RailWayMK-Server本体の管理用設定はここには表示されず、更新・削除できません。.envの一括登録も選択中のサービスだけに反映されます。</p>
-      </section>
       <form className="tools-form variable-form" onSubmit={saveVariable}>
         <label>変数名<input required value={variableName} onChange={e => setVariableName(e.target.value)} placeholder="DISCORD_BOT_TOKEN" /></label>
         <label>値（Secret）<input required type="password" autoComplete="new-password" value={variableValue} onChange={e => setVariableValue(e.target.value)} placeholder="値を入力" /></label>

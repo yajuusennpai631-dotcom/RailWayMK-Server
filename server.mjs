@@ -179,7 +179,7 @@ function serviceConfig() {
 async function handleServicesApi(request, response, user) {
   if (request.method === "GET") {
     const store = readPlatformStore();
-    const services = store.services.filter(item => item.ownerId === user.id && item.id !== process.env.RAILWAY_SERVICE_ID);
+    const services = store.services.filter(item => item.ownerId === user.id);
     const summaries = await Promise.all(services.map(async service => {
       const [deploymentResult, metricsResult] = await Promise.allSettled([
         latestDeployments(service.id, 1),
@@ -230,7 +230,7 @@ async function handleServicesApi(request, response, user) {
     if (request.method === "DELETE") {
       const id = typeof body.serviceId === "string" ? body.serviceId : "";
       const store = readPlatformStore();
-      const owned = store.services.find(item => item.id === id && item.ownerId === user.id && item.id !== process.env.RAILWAY_SERVICE_ID);
+      const owned = store.services.find(item => item.id === id && item.ownerId === user.id);
       if (!owned) {
         sendJson(response, 404, { error: "サービスが見つかりません。" });
         return;
@@ -556,11 +556,6 @@ async function handleOAuthCallback(url, request, response) {
 
 
 function ownedService(serviceId, userId) {
-  if (process.env.RAILWAY_SERVICE_ID && serviceId === process.env.RAILWAY_SERVICE_ID) {
-    const error = new Error("管理用サービスは利用者向け操作の対象外です。");
-    error.status = 404;
-    throw error;
-  }
   const item = readPlatformStore().services.find(service => service.id === serviceId && service.ownerId === userId);
   if (!item) {
     const error = new Error("サービスが見つかりません。");
@@ -675,7 +670,6 @@ async function monitorServices() {
       const store = readPlatformStore();
       let changed = false;
       for (const service of store.services) {
-        if (service.id === process.env.RAILWAY_SERVICE_ID) continue;
         try {
           const metrics = await serviceMetrics(service.id);
           const state = store.monitoring[service.id] || {
@@ -1497,7 +1491,7 @@ async function handle(request, response) {
       const serviceId = adminServiceMatch[1];
       const action = adminServiceMatch[2];
       const store = readPlatformStore();
-      const service = store.services.find(item => item.id === serviceId && item.id !== process.env.RAILWAY_SERVICE_ID);
+      const service = store.services.find(item => item.id === serviceId);
       if (!service) {
         sendJson(response, 404, { error: "サービスが見つかりません。" });
         return;
