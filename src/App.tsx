@@ -214,7 +214,7 @@ export default function App() {
             <>
               <div className="stats-grid">
                 <StatCard label="登録サービス" value={String(services.length)} suffix={"/ " + quota.totalLimit} icon={Server} detail="あなたが所有するサービス" />
-                <StatCard label="稼働中サービス" value={String(online)} suffix={"/ " + services.length} icon={Activity} detail="Railway状態取得は未接続" />
+                <StatCard label="稼働中サービス" value={String(online)} suffix={"/ " + services.length} icon={Activity} detail="Railwayデプロイ状態から集計" />
                 <StatCard label="メモリ使用量" value={measuredMemory.length ? totalMemoryMB.toFixed(1) : "—"} suffix=" MB" icon={HardDrive} detail={`${measuredMemory.length}/${services.length} サービスで計測`} />
                 <StatCard label="CPU使用量" value={measuredCpu.length ? totalCpuCores.toFixed(3) : "—"} suffix=" vCPU" icon={Cpu} detail={`${measuredCpu.length}/${services.length} サービスで計測`} />
               </div>

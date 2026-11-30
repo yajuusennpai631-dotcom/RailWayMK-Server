@@ -92,7 +92,7 @@ export default function ServiceTools({ service, notify, onChanged }: { service: 
   useEffect(() => {
     setNewName(service.name);
     void Promise.allSettled([loadDeployments(), loadMetrics(), loadHealthStatus(), loadVariables(), loadDomains(), loadGitHub()]);
-  }, [service.id, service.name, loadDeployments, loadMetrics, loadHealthStatus, loadLogs, loadVariables, loadDomains, loadGitHub]);
+  }, [service.id, service.name, loadDeployments, loadMetrics, loadHealthStatus, loadVariables, loadDomains, loadGitHub]);
 
   useEffect(() => {
     if (tab !== "logs") return;
