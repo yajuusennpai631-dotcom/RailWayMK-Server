@@ -586,12 +586,8 @@ async function latestDeployments(serviceId, first = 10) {
 }
 
 async function latestActiveDeployment(serviceId) {
-  const { projectId, environmentId } = serviceConfig();
-  const data = await railwayGraphql(
-    "query activeDeployment($input: DeploymentListInput!) { deployments(input: $input, first: 1) { edges { node { id status createdAt url } } } }",
-    { input: { projectId, serviceId, environmentId, status: { successfulOnly: true } } },
-  );
-  return data.deployments?.edges?.[0]?.node || null;
+  const deployments = await latestDeployments(serviceId, 20);
+  return deployments.find(deployment => deployment.status === "SUCCESS") || null;
 }
 
 async function serviceMetrics(serviceId) {
